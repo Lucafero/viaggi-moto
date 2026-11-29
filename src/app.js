@@ -705,7 +705,8 @@ function modalExpense() {
       <div id="preview" class="card preview"></div>
       <p id="experr" class="err"></p>
       ${f.id ? '<button class="btn danger" data-a="del-exp">Elimina spesa</button>' : ''}
-      ${f.createdBy ? `<p class="muted small center">Inserita da ${esc(f.createdBy)}${f.updatedBy && f.updatedBy !== f.createdBy ? ` · modificata da ${esc(f.updatedBy)}` : ''}</p>` : ''}
+      ${f.createdBy ? `<p class="muted small center">Inserita da ${esc(f.createdBy)}${f.createdAt ? `, ${when(f.createdAt)}` : ''}</p>` : ''}
+      ${historyHtml(f)}
     </main></div>`;
 }
 
@@ -747,6 +748,54 @@ function updatePreview() {
   const err = $('#experr'); if (err) err.textContent = rest < 0 ? 'Le parti a parte superano il totale.' : '';
 }
 
+// ---------- cronologia modifiche ----------
+// Ogni modifica vera (con almeno un campo cambiato) viene salvata nella voce:
+// chi, quando e cosa è cambiato (prima → dopo). Salvare senza cambiare niente non conta.
+const sleepLabel = (k) => (SLEEP.find((x) => x[0] === k) || [])[1] || '';
+function stageFields(x) {
+  return [
+    ['Stato', x.status === 'prevista' ? 'Prevista' : 'Fatta'], ['Data', x.date ? dayLabel(x.date) : ''],
+    ['Partenza', (x.from || '').trim()], ['Arrivo', (x.to || '').trim()], ['Passando da', (x.via || '').trim()],
+    ['Ora partenza', x.depTime || ''], ['Ora arrivo', x.arrTime || ''],
+    ['Contakm inizio', String(x.odoStart || '')], ['Contakm fine', String(x.odoEnd || '')], ['Km', String(x.km || '')],
+    ['Dove si dorme', x.sleep ? sleepLabel(x.sleep) : ''], ['Note', (x.notes || '').trim()],
+  ];
+}
+function expFields(x) {
+  if (x.kind === 'rimborso') {
+    return [['Chi dà', nameOf(x.payer)], ['A chi', nameOf(x.lines?.[0]?.users?.[0])], ['Importo', fmt(x.total, x.currency)], ['Data', x.date ? dayLabel(x.date) : '']];
+  }
+  return [
+    ['Descrizione', (x.description || '').trim()], ['Data', x.date ? dayLabel(x.date) : ''], ['Categoria', catOf(x.category)[2]],
+    ['Totale', fmt(x.total, x.currency)], ['Pagato da', nameOf(x.payer)],
+    ['Divisione', (x.lines || []).map((l) => `${fmt(l.amount, x.currency)} per ${namesList(l.users || [])}`).join('; ')],
+  ];
+}
+function diffFields(before, after) {
+  const out = [];
+  before.forEach(([f, from], i) => { const to = after[i][1]; if (from !== to) out.push({ f, from, to }); });
+  return out;
+}
+// Prepara la voce da salvare: null se non è cambiato niente.
+function withHistory(old, item, fieldsFn) {
+  if (!old) return item;
+  const changes = diffFields(fieldsFn(old), fieldsFn(item));
+  if (!changes.length) return null;
+  const history = [...(old.history || []), { by: myName(), byId: me(), at: Date.now(), changes }].slice(-30);
+  return { ...item, history };
+}
+function historyHtml(x) {
+  if (!x || !x.id) return '';
+  const h = x.history || [];
+  const legacy = !h.length && x.updatedBy && x.updatedAt && x.createdAt && x.updatedAt - x.createdAt > 2000
+    ? `<div class="small muted">✏️ Ultima modifica di <b>${esc(x.updatedBy)}</b>, ${when(x.updatedAt)}. I dettagli non ci sono: è precedente alla cronologia.</div>` : '';
+  if (!h.length && !legacy) return '';
+  return `<div class="card hist"><div class="lbl">Cronologia modifiche</div>${legacy}${[...h].reverse().map((e) => `<div class="hist-item">
+    <div class="small">✏️ <b>${esc(e.by)}</b>, ${when(e.at)}</div>
+    ${e.changes.map((c) => `<div class="small">${esc(c.f)}: <span class="muted"><s>${esc(c.from || '—')}</s></span> → <b>${esc(c.to || '—')}</b></div>`).join('')}
+  </div>`).join('')}</div>`;
+}
+
 function modalTransfer() {
   const f = S.form;
   return `<div class="sheet">
@@ -762,6 +811,7 @@ function modalTransfer() {
       <label>Data<input type="date" data-e="date" value="${esc(f.date)}"></label>
       <p id="experr" class="err"></p>
       ${f.id ? '<button class="btn danger" data-a="del-exp">Elimina rimborso</button>' : ''}
+      ${historyHtml(f)}
     </main></div>`;
 }
 
@@ -781,6 +831,8 @@ function modalStage() {
       <label>Dove si dorme<select data-s="sleep">${SLEEP.map(([k, l]) => `<option value="${k}" ${f.sleep === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Note<textarea data-s="notes" rows="3">${esc(f.notes || '')}</textarea></label>
       ${f.id ? '<button class="btn danger" data-a="del-stage">Elimina tappa</button>' : ''}
+      ${f.createdBy ? `<p class="muted small center">Inserita da ${esc(f.createdBy)}${f.createdAt ? `, ${when(f.createdAt)}` : ''}</p>` : ''}
+      ${historyHtml(f)}
     </main></div>`;
 }
 
@@ -1006,9 +1058,12 @@ async function onClick(ev) {
         createdAt: f.createdAt || Date.now(), createdBy: f.createdBy || myName(), updatedBy: myName(), updatedAt: Date.now(),
         createdById: f.createdById || me(), updatedById: me(),
       };
-      S.db.saveItem(S.tripId, 'expenses', exp);
+      const oldE = f.id ? S.expenses.find((x) => x.id === f.id) : null;
+      const toSave = withHistory(oldE, exp, expFields);
+      if (!toSave) { S.modal = null; S.form = null; renderModal(); break; } // nessuna modifica: non salvo
+      S.db.saveItem(S.tripId, 'expenses', toSave);
       if (S.trip.lastCurrency !== f.currency) S.db.updateTrip(S.tripId, { lastCurrency: f.currency });
-      S.form = { exp, msg: expenseMsg(exp, !!f.id) }; S.modal = 'saved'; renderModal(); break;
+      S.form = { exp: toSave, msg: expenseMsg(toSave, !!f.id) }; S.modal = 'saved'; renderModal(); break;
     }
     case 'save-transfer': {
       const total = toCents(f.total);
@@ -1020,8 +1075,11 @@ async function onClick(ev) {
         lines: [{ amount: total, users: [f.to] }], createdAt: f.createdAt || Date.now(), createdBy: f.createdBy || myName(), updatedBy: myName(), updatedAt: Date.now(),
         createdById: f.createdById || me(), updatedById: me(),
       };
-      S.db.saveItem(S.tripId, 'expenses', exp);
-      S.form = { exp, msg: expenseMsg(exp, !!f.id) }; S.modal = 'saved'; renderModal(); break;
+      const oldT = f.id ? S.expenses.find((x) => x.id === f.id) : null;
+      const toSaveT = withHistory(oldT, exp, expFields);
+      if (!toSaveT) { S.modal = null; S.form = null; renderModal(); break; }
+      S.db.saveItem(S.tripId, 'expenses', toSaveT);
+      S.form = { exp: toSaveT, msg: expenseMsg(toSaveT, !!f.id) }; S.modal = 'saved'; renderModal(); break;
     }
     case 'del-exp':
       if (confirm('Eliminare definitivamente?')) { S.db.deleteItem(S.tripId, 'expenses', f.id); S.modal = null; S.form = null; renderModal(); }
@@ -1039,8 +1097,11 @@ async function onClick(ev) {
     case 'save-stage': {
       const s = { ...f, id: f.id || rid(16), updatedBy: myName(), updatedAt: Date.now(), createdBy: f.createdBy || myName(), createdAt: f.createdAt || Date.now(), createdById: f.createdById || me(), updatedById: me() };
       ['km', 'odoStart', 'odoEnd'].forEach((k) => { s[k] = s[k] ? Number(String(s[k]).replace(/\D/g, '')) || '' : ''; });
-      S.db.saveItem(S.tripId, 'stages', s);
-      S.form = { title: '✅ Tappa salvata', msg: stageMsg(s, !!f.id) }; S.modal = 'share'; renderModal(); break;
+      const oldS = f.id ? S.stages.find((x) => x.id === f.id) : null;
+      const toSaveS = withHistory(oldS, s, stageFields);
+      if (!toSaveS) { S.modal = null; S.form = null; renderModal(); break; } // nessuna modifica: non salvo
+      S.db.saveItem(S.tripId, 'stages', toSaveS);
+      S.form = { title: '✅ Tappa salvata', msg: stageMsg(toSaveS, !!f.id) }; S.modal = 'share'; renderModal(); break;
     }
     case 'del-stage':
       if (confirm('Eliminare la tappa?')) { S.db.deleteItem(S.tripId, 'stages', f.id); S.modal = null; S.form = null; renderModal(); }
