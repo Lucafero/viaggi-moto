@@ -312,7 +312,7 @@ function expenseMsg(exp, edited) {
   const verb = exp.kind === 'rimborso' && !edited ? 'registrato' : edited ? 'modificato' : 'aggiunto';
   return `${exp.kind === 'rimborso' ? '↔️' : '💶'} ${myName()} ha ${verb} ${what}\n👉 ${tripLink()}`;
 }
-const stageMsg = (s, edited) => `🏍️ ${myName()} ha ${edited ? 'modificato' : 'aggiunto'} una tappa\n👉 ${tripLink()}`;
+const stageMsg = (s, edited) => `🏍️ ${myName()} ha ${edited ? 'modificato la tappa' : 'aggiunto la tappa'} ${stageNumOf(s)}\n👉 ${tripLink()}`;
 const updateMsg = () => `🔄 È disponibile una nuova versione dell'app: aprila per aggiornarla.\n👉 ${location.origin}${location.pathname}`;
 
 // ---------- rendering ----------
@@ -502,23 +502,46 @@ function tabSaldi() {
 }
 
 // ---------- scheda Tappe ----------
+// Tappe in ordine di data e ora: la prima è la "Tappa 0".
+const sortedStages = () => [...S.stages].sort((a, b) => stageSort(a, b));
+const stageSort = (a, b) => (a.date || '').localeCompare(b.date || '') || (a.depTime || '').localeCompare(b.depTime || '') || (a.createdAt || 0) - (b.createdAt || 0);
+const stageNum = (id) => sortedStages().findIndex((x) => x.id === id);
+// Numero che avrà una tappa appena salvata (anche se la lista non si è ancora aggiornata).
+const stageNumOf = (item) => S.stages.filter((x) => x.id !== item.id).concat(item).sort(stageSort).findIndex((x) => x.id === item.id);
+// File GPX di una tappa, nell'ordine in cui sono stati caricati (GPX 1, GPX 2…).
+const stageGpx = (id) => S.gpx.filter((g) => g.stageId === id).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+function gpxRow(g, label) {
+  return `<div class="gpx-row${hlCls('gpx', g.id)}">${hlTag('gpx', g.id)}
+    <div class="row"><div><b>🗺️ ${esc(label)}</b> <span class="muted small">${esc(g.name)}</span></div><div class="amt small">${g.km ? `${g.km} km` : ''}</div></div>
+    <div class="muted small">caricato da ${esc(g.uploadedBy || '?')}${g.simplified ? ' · alleggerito' : ''}${g._pending ? ' · ⏳' : ''}</div>
+    <div class="row gap"><button class="pill" data-a="gpx-dl" data-id="${g.id}">⬇️ Scarica / apri</button><button class="pill" data-a="gpx-del" data-id="${g.id}">Elimina</button></div>
+  </div>`;
+}
+
 function tabTappe() {
-  const st = [...S.stages].sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.depTime || '').localeCompare(b.depTime || ''));
+  const st = sortedStages();
   const done = st.filter((s) => s.status !== 'prevista');
   const km = done.reduce((s, x) => s + stageKm(x), 0);
   const days = new Set(done.map((s) => s.date).filter(Boolean)).size;
   const kmPlan = st.filter((s) => s.status === 'prevista').reduce((s, x) => s + stageKm(x), 0);
-  const list = st.map((s) => {
+  const list = st.map((s, n) => {
     const k = stageKm(s);
+    const gpx = stageGpx(s.id);
     const dur = duration(s.depTime, s.arrTime);
     const sleep = SLEEP.find((x) => x[0] === s.sleep);
     return `<div class="card ${s.status === 'prevista' ? 'planned' : ''}${hlCls('stages', s.id)}">${hlTag('stages', s.id)}
       <button class="plain" data-a="edit-stage" data-id="${s.id}">
+        <div class="stage-n">Tappa ${n}</div>
         <div class="row"><div class="title">${esc(s.from || '?')} → ${esc(s.to || '?')}</div><div class="amt">${k ? `${k} km` : ''}</div></div>
         <div class="muted small">${s.status === 'prevista' ? '📝 Prevista · ' : ''}${dayLabel(s.date)}${s.depTime ? ` · ${s.depTime}` : ''}${s.arrTime ? `–${s.arrTime}` : ''}${dur ? ` (${dur})` : ''}${s.sleep ? ` · ${sleep ? sleep[1] : ''}` : ''}${s._pending ? ' · ⏳' : ''}</div>
         ${s.notes ? `<div class="small">${esc(s.notes)}</div>` : ''}
       </button>
       ${s.from && s.to ? `<button class="pill maps" data-a="maps" data-id="${s.id}">🗺️ Apri in Google Maps</button>` : ''}
+      <div class="gpx-box">
+        ${gpx.map((g, i) => gpxRow(g, `GPX ${i + 1}`)).join('')}
+        <label class="pill gpx-up">📁 ${gpx.length ? 'Carica un altro GPX' : 'Carica GPX'}<input type="file" class="gpxIn" data-stage="${s.id}" hidden></label>
+      </div>
     </div>`;
   }).join('');
   return `
@@ -534,18 +557,13 @@ function tabTappe() {
 }
 
 // ---------- file GPX ----------
+// I GPX caricati prima che esistessero quelli per tappa restano qui, finché non vengono eliminati.
 function gpxSection() {
-  const items = [...S.gpx].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  const items = S.gpx.filter((g) => !g.stageId || !S.stages.some((x) => x.id === g.stageId)).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   return `
-    <h2>File GPX</h2>
-    <label class="btn ghost">📁 Carica un file GPX<input type="file" id="gpxFile" hidden></label>
     ${S.msg && S.tab === 'tappe' ? `<p class="err">${esc(S.msg)}</p>` : ''}
-    ${items.map((g) => `<div class="card${hlCls('gpx', g.id)}">${hlTag('gpx', g.id)}
-      <div class="row"><div class="title">🗺️ ${esc(g.name)}</div><div class="amt">${g.km ? `${g.km} km` : ''}</div></div>
-      <div class="muted small">${g.points || 0} punti${g.wpts ? ` · ${g.wpts} ${g.wpts === 1 ? 'sosta' : 'soste'}` : ''}${g.simplified ? ' · alleggerito' : ''} · caricato da ${esc(g.uploadedBy || '?')}${g._pending ? ' · ⏳' : ''}</div>
-      <div class="row gap"><button class="pill" data-a="gpx-dl" data-id="${g.id}">⬇️ Scarica / apri</button><button class="pill" data-a="gpx-del" data-id="${g.id}">Elimina</button></div>
-    </div>`).join('')}
-    ${items.length ? '<p class="muted small">"Scarica / apri" ti fa scegliere l\'app: OsmAnd, un navigatore da moto o Salva sul telefono.</p>' : '<p class="muted small">Carica le tracce delle tappe: tutti le avranno sul telefono, anche senza rete.</p>'}`;
+    ${items.length ? `<h2>Altri file GPX (non collegati a una tappa)</h2><div class="card">${items.map((g) => gpxRow(g, g.name)).join('')}</div>` : ''}
+    <p class="muted small">Ogni tappa può avere uno o più file GPX: tutti li avranno sul telefono, anche senza rete. "Scarica / apri" ti fa scegliere l'app (OsmAnd, navigatore da moto o Salva sul telefono).</p>`;
 }
 
 const hav = (a, b) => {
@@ -555,7 +573,7 @@ const hav = (a, b) => {
   return 2 * R * Math.asin(Math.sqrt(h));
 };
 
-async function uploadGpx(file) {
+async function uploadGpx(file, stageId = null) {
   S.msg = '';
   const text = await file.text();
   const doc = new DOMParser().parseFromString(text, 'application/xml');
@@ -580,10 +598,11 @@ async function uploadGpx(file) {
   }
   S.db.saveItem(S.tripId, 'gpx', {
     id: rid(16), name: file.name.replace(/\.gpx$/i, ''), text: out, km: Math.round(km), points: pts.length, wpts, simplified,
-    uploadedBy: myName(), uploadedById: me(), createdAt: Date.now(),
+    uploadedBy: myName(), uploadedById: me(), createdAt: Date.now(), ...(stageId ? { stageId } : {}),
   });
   render();
-  S.form = { title: '✅ File GPX caricato', msg: `🗺️ ${myName()} ha caricato un file GPX\n👉 ${tripLink()}` };
+  const n = stageId ? stageNum(stageId) : -1;
+  S.form = { title: '✅ File GPX caricato', msg: `🗺️ ${myName()} ha caricato un file GPX${n >= 0 ? ` nella tappa ${n}` : ''}\n👉 ${tripLink()}` };
   S.modal = 'share'; renderModal();
 }
 
@@ -819,7 +838,7 @@ function modalStage() {
   const f = S.form;
   const inp = (k, label, attrs = '') => `<label class="grow">${label}<input data-s="${k}" value="${esc(f[k] ?? '')}" ${attrs}></label>`;
   return `<div class="sheet">
-    <header class="top"><button class="back" data-a="close">✕</button><h1>${f.id ? 'Modifica tappa' : 'Nuova tappa'}</h1><button class="save" data-a="save-stage">Salva</button></header>
+    <header class="top"><button class="back" data-a="close">✕</button><h1>${f.id ? `Modifica tappa ${stageNum(f.id)}` : 'Nuova tappa'}</h1><button class="save" data-a="save-stage">Salva</button></header>
     <main class="pad">
       <div class="seg wide">${[['fatta', '✅ Fatta'], ['prevista', '📝 Prevista']].map(([k, l]) => `<button class="${f.status === k ? 'on' : ''}" data-a="stage-status" data-v="${k}">${l}</button>`).join('')}</div>
       ${inp('date', 'Data', 'type="date"')}
@@ -953,6 +972,7 @@ function onInput(ev) {
     const file = t.files[0]; t.value = '';
     if (t.id === 'restoreFile') restoreBackup(file);
     if (t.id === 'gpxFile') uploadGpx(file);
+    if (t.classList.contains('gpxIn')) uploadGpx(file, t.dataset.stage);
     return;
   }
   if (t.dataset.p !== undefined) { S.postDraft = t.value; return; }
@@ -1104,7 +1124,10 @@ async function onClick(ev) {
       S.form = { title: '✅ Tappa salvata', msg: stageMsg(toSaveS, !!f.id) }; S.modal = 'share'; renderModal(); break;
     }
     case 'del-stage':
-      if (confirm('Eliminare la tappa?')) { S.db.deleteItem(S.tripId, 'stages', f.id); S.modal = null; S.form = null; renderModal(); }
+      if (confirm(stageGpx(f.id).length ? 'Eliminare la tappa e i suoi file GPX?' : 'Eliminare la tappa?')) {
+        stageGpx(f.id).forEach((g) => S.db.deleteItem(S.tripId, 'gpx', g.id));
+        S.db.deleteItem(S.tripId, 'stages', f.id); S.modal = null; S.form = null; renderModal();
+      }
       break;
     case 'maps': {
       const s = S.stages.find((x) => x.id === id);
