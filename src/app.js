@@ -1,3 +1,5 @@
+import L from 'leaflet';
+import { catIcon, CAT_COLORS, avatar, memberColor, navIcon, COVERS, coverSvg, donut } from './ui.js';
 import {
   toCents, parseNum, fmt, fmtSigned, expenseEffect, balances, settle, stageKm, duration, toEur,
 } from './calc.js';
@@ -321,7 +323,12 @@ function render() {
   if (S.view === 'home') app.innerHTML = viewHome();
   else if (S.view === 'create') app.innerHTML = viewCreate();
   else if (S.view === 'join') app.innerHTML = viewJoin();
-  else if (S.view === 'trip') { S.nov = refreshNovelties(); app.innerHTML = S.trip ? viewTrip() : '<div class="center muted">Apro il viaggio…</div>'; }
+  else if (S.view === 'trip') {
+    S.nov = refreshNovelties();
+    S.animTab = S.tab !== S.lastTab; S.lastTab = S.tab;
+    app.innerHTML = S.trip ? viewTrip() : '<div class="center muted">Apro il viaggio…</div>';
+    if (S.trip && S.tab === 'tappe') drawMap(); else if (tmap) { tmap.remove(); tmap = null; }
+  }
   // Se un modulo è aperto non lo ridisegniamo: chi sta scrivendo non perde il cursore.
   if (!S.modal || !$('#modal')) renderModal();
   else if (S.modal === 'conv' && !document.activeElement?.matches?.('input')) renderModal();
@@ -416,11 +423,11 @@ function viewTrip() {
       <div class="grow"><h1>${esc(S.trip.name)}</h1><div id="sync" class="sync"></div></div>
       <button class="hbtn" data-a="conv" aria-label="Convertitore">💱</button>
     </header>
-    <main class="pad with-nav">${body}</main>
+    <main class="pad with-nav${S.animTab ? ' anim' : ''}">${body}</main>
     <nav class="nav">${tabs.map(([k, i, l]) => {
       const n = S.nov?.[k]?.length || 0;
       const dot = k === 'saldi' && S.tab !== 'saldi' && balChanged();
-      return `<button class="${S.tab === k ? 'on' : ''}" data-a="tab" data-tab="${k}"><span>${i}${n ? `<i class="nbadge">${n}</i>` : dot ? '<i class="nbadge dot"></i>' : ''}</span>${l}</button>`;
+      return `<button class="${S.tab === k ? 'on' : ''}" data-a="tab" data-tab="${k}"><span class="nic">${navIcon(k)}${n ? `<i class="nbadge">${n}</i>` : dot ? '<i class="nbadge dot"></i>' : ''}</span>${l}</button>`;
     }).join('')}</nav>`;
 }
 
@@ -433,34 +440,58 @@ function effectChips(eff) {
     .map(([id, v]) => `<span class="chip ${v > 0 ? 'pos' : 'neg'}">${esc(nameOf(id))} ${fmtSigned(v)}</span>`).join('');
 }
 
+function coverHtml() {
+  const c = countdown(S.trip?.startDate, S.trip?.startTime);
+  return `<div class="cover">${coverSvg(S.trip.cover)}
+    <div class="cover-txt">${c
+      ? `<div class="cd-big">${c.big}</div><div><div class="cd-unit">${c.unit}</div><div class="cd-sub">${esc(c.sub.replace(/^Partenza /, ''))}</div></div>`
+      : `<div><div class="cd-unit">${esc(S.trip.name)}</div><div class="cd-sub">Imposta la data di partenza nella scheda Viaggio</div></div>`}</div>
+  </div>`;
+}
+const expEur = (e) => toEur(e.total, e.currency, e.rate || rate());
+
 function tabSpese() {
   const exps = [...S.expenses].sort(sortExp);
-  const tot = exps.filter((e) => e.kind !== 'rimborso').reduce((s, e) => s + toEur(e.total, e.currency, e.rate || rate()), 0);
+  const real = exps.filter((e) => e.kind !== 'rimborso');
+  const tot = real.reduce((s, e) => s + expEur(e), 0);
+  const days = new Set(real.map((e) => e.date).filter(Boolean)).size;
+  const net = myNet();
+  const dayTot = {};
+  real.forEach((e) => { dayTot[e.date] = (dayTot[e.date] || 0) + expEur(e); });
+  const ms = members();
   let lastDay = null;
   const list = exps.map((e) => {
     const eff = expenseEffect(e, rate());
-    const head = e.date !== lastDay ? `<div class="day">${dayLabel(e.date)}</div>` : '';
+    const head = e.date !== lastDay ? `<div class="day"><span>${dayLabel(e.date)}</span><span>${dayTot[e.date] ? fmt(dayTot[e.date]) : ''}</span></div>` : '';
     lastDay = e.date;
+    const pend = e._pending ? ' · ⏳' : '';
     if (e.kind === 'rimborso') {
-      return `${head}<button class="card${hlCls('expenses', e.id)}" data-a="edit-exp" data-id="${e.id}">${hlTag('expenses', e.id)}
-        <div class="row"><div class="title">↔️ Rimborso</div><div class="amt">${fmt(e.total, e.currency)}</div></div>
-        <div class="muted small">${esc(nameOf(e.payer))} ha dato a ${esc(nameOf(e.lines?.[0]?.users?.[0]))}${e._pending ? ' · ⏳' : ''}</div>
+      const to = e.lines?.[0]?.users?.[0];
+      return `${head}<button class="exp${hlCls('expenses', e.id)}" data-a="edit-exp" data-id="${e.id}">${hlTag('expenses', e.id)}
+        <div class="exp-in">${catIcon('rimborso')}
+        <div class="exp-mid"><div class="title">Rimborso</div><div class="sub">${avatar(ms, e.payer, nameOf(e.payer))} → ${avatar(ms, to, nameOf(to))}&nbsp; ${esc(nameOf(e.payer))} a ${esc(nameOf(to))}${pend}</div></div>
+        <div class="exp-amt">${fmt(e.total, e.currency)}</div></div>
       </button>`;
     }
-    const [, icon] = catOf(e.category);
     const personal = Object.keys(eff.net).every((k) => !eff.net[k]);
-    return `${head}<button class="card${hlCls('expenses', e.id)}" data-a="edit-exp" data-id="${e.id}">${hlTag('expenses', e.id)}
-      <div class="row"><div class="title">${icon} ${esc(e.description || catOf(e.category)[2])}</div>
-        <div class="amt">${fmt(e.total, e.currency)}${e.currency === 'MAD' ? `<div class="muted small">${fmt(eff.totalEur)}</div>` : ''}</div></div>
-      <div class="muted small">Pagato da ${esc(nameOf(e.payer))}${personal ? ' · spesa personale' : ''}${(e.lines || []).length > 1 ? ` · ${e.lines.length} righe` : ''}${e._pending ? ' · ⏳ da inviare' : ''}</div>
-      ${personal ? '' : `<div class="chips">${effectChips(eff)}</div>`}
+    const users = [...new Set((e.lines || []).flatMap((l) => l.users || []))];
+    const mine = eff.net[me()] || 0;
+    const sub2 = e.currency === 'MAD' ? fmt(eff.totalEur) : mine ? `${fmtSigned(mine)} ${mine > 0 ? 'a te' : 'per te'}` : personal ? 'personale' : '';
+    return `${head}<button class="exp${hlCls('expenses', e.id)}" data-a="edit-exp" data-id="${e.id}">${hlTag('expenses', e.id)}
+      <div class="exp-in">${catIcon(e.category)}
+      <div class="exp-mid"><div class="title">${esc(e.description || catOf(e.category)[2])}</div>
+        <div class="sub"><span class="avs">${users.map((u) => avatar(ms, u, nameOf(u))).join('')}</span> pagato da ${esc(nameOf(e.payer))}${(e.lines || []).length > 1 ? ` · ${e.lines.length} parti` : ''}${pend}</div></div>
+      <div class="exp-amt">${fmt(e.total, e.currency)}${sub2 ? `<small class="${e.currency !== 'MAD' && mine ? (mine > 0 ? 'pos' : 'neg') : ''}">${sub2}</small>` : ''}</div></div>
     </button>`;
   }).join('');
   return `
-    ${countdownHtml(S.trip)}
-    <div class="summary"><div><div class="muted small">Speso in totale</div><div class="big">${fmt(tot)}</div></div>
-      <div class="right"><div class="muted small">Tu sei</div><div class="title">${esc(myName())}</div></div></div>
-    <div class="row gap"><button class="btn" data-a="new-exp">＋ Spesa</button><button class="btn ghost" data-a="new-transfer">↔️ Rimborso</button></div>
+    ${coverHtml()}
+    <div class="stats">
+      <div class="stat"><div class="l">Speso</div><div class="v">${fmt(tot).replace(',00', '')}</div></div>
+      <div class="stat"><div class="l">Al giorno</div><div class="v">${days ? fmt(Math.round(tot / days)).replace(',00', '') : '—'}</div></div>
+      <div class="stat"><div class="l">Il tuo saldo</div><div class="v ${net > 0 ? 'pos' : net < 0 ? 'neg' : ''}">${net ? fmtSigned(net).replace(',00', '') : '0 €'}</div></div>
+    </div>
+    <div class="row gap"><button class="btn" data-a="new-exp">＋ Spesa</button><button class="btn ghost" data-a="new-transfer">⇄ Rimborso</button></div>
     ${list || '<p class="muted center">Nessuna spesa ancora.</p>'}`;
 }
 
@@ -470,21 +501,31 @@ const balChanged = () => { const prev = (local.balSeen || {})[S.tripId]; return 
 function tabSaldi() {
   const bal = balances(S.expenses, members(), rate());
   const moves = settle(bal);
-  const cards = members().map((m) => {
+  const ms = members();
+  const maxNet = Math.max(1, ...ms.map((m) => Math.abs(bal[m.id]?.net || 0)));
+  const cards = ms.map((m) => {
     const b = bal[m.id] || { paid: 0, used: 0, net: 0 };
     const cls = b.net > 0 ? 'pos' : b.net < 0 ? 'neg' : '';
-    const label = b.net > 0 ? 'deve ricevere' : b.net < 0 ? 'deve dare' : 'in pari';
-    return `<div class="card">
-      <div class="row"><div class="title">${esc(m.name)}${m.id === me() ? ' (tu)' : ''}</div><div class="amt ${cls}">${b.net ? fmt(Math.abs(b.net)) : '—'}<div class="small">${label}</div></div></div>
-      <div class="muted small">Ha pagato ${fmt(b.paid)} · Ha consumato ${fmt(b.used)}</div>
+    const label = b.net > 0 ? 'riceve' : b.net < 0 ? 'deve dare' : 'in pari';
+    const w = Math.round((Math.abs(b.net) / maxNet) * 48);
+    return `<div class="person">
+      <div class="prow">${avatar(ms, m.id, m.name, 44)}
+        <div class="grow"><b>${esc(m.name)}</b>${m.id === me() ? ' <span class="muted small">(tu)</span>' : ''}<div class="muted small">pagato ${fmt(b.paid)} · consumato ${fmt(b.used)}</div></div>
+        <div class="pamt ${cls}">${b.net ? fmtSigned(b.net) : '—'}<div class="small">${label}</div></div></div>
+      <div class="bar">${b.net ? `<div class="fill ${b.net > 0 ? 'f-pos' : 'f-neg'}" style="${b.net > 0 ? 'left' : 'right'}:50%;width:${w}%"></div>` : ''}</div>
     </div>`;
   }).join('');
-  const mv = moves.map((x, i) => `<div class="card row">
-      <div><b>${esc(nameOf(x.from))}</b> dà <b>${fmt(x.amount)}</b> a <b>${esc(nameOf(x.to))}</b></div>
+  const mv = moves.map((x, i) => `<div class="move">
+      ${avatar(ms, x.from, nameOf(x.from), 34)}
+      <div class="arrow"><b>${fmt(x.amount)}</b><span>${esc(nameOf(x.from))} → ${esc(nameOf(x.to))}</span></div>
+      ${avatar(ms, x.to, nameOf(x.to), 34)}
       <button class="pill" data-a="settle" data-i="${i}">Fatto</button></div>`).join('');
   const byCat = {};
   S.expenses.filter((e) => e.kind !== 'rimborso').forEach((e) => { byCat[e.category || 'altro'] = (byCat[e.category || 'altro'] || 0) + toEur(e.total, e.currency, e.rate || rate()); });
-  const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="row line"><span>${catOf(k)[1]} ${catOf(k)[2]}</span><span>${fmt(v)}</span></div>`).join('');
+  const catList = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  const catTot = catList.reduce((a, [, v]) => a + v, 0);
+  const cats = catList.length ? `<div class="donutw">${donut(catList.map(([k, v]) => ({ value: v, color: CAT_COLORS[k] || CAT_COLORS.altro })), fmt(catTot).replace(',00', ''))}
+    <div class="leg">${catList.map(([k, v]) => `<div><span class="sw" style="background:${CAT_COLORS[k] || CAT_COLORS.altro}"></span>${catOf(k)[2]} <b>${Math.round((v / catTot) * 100)}%</b><span class="muted small"> ${fmt(v)}</span></div>`).join('')}</div></div>` : '';
   const now = myNet();
   if (S.balFrom === undefined) S.balFrom = (local.balSeen || {})[S.tripId];
   local.balSeen = local.balSeen || {};
@@ -498,7 +539,7 @@ function tabSaldi() {
     <h2>Per pareggiare</h2>
     ${mv || '<p class="muted">Siete in pari 👍</p>'}
     ${mv ? '<p class="muted small">Quando qualcuno paga davvero, tocca "Fatto": viene registrato come rimborso.</p>' : ''}
-    ${cats ? `<h2>Per categoria</h2><div class="card">${cats}</div>` : ''}`;
+    ${cats ? `<h2>Dove vanno i soldi</h2>${cats}` : ''}`;
 }
 
 // ---------- scheda Tappe ----------
@@ -519,41 +560,94 @@ function gpxRow(g, label) {
   </div>`;
 }
 
+// Coordinate dei GPX (calcolate una volta sola).
+const gpxCoordsCache = {};
+function gpxCoords(g) {
+  if (gpxCoordsCache[g.id]) return gpxCoordsCache[g.id];
+  const doc = new DOMParser().parseFromString(g.text || '', 'application/xml');
+  const pts = [...doc.querySelectorAll('trkpt, rtept')].map((n) => [parseFloat(n.getAttribute('lat')), parseFloat(n.getAttribute('lon'))]).filter((p) => p.every(Number.isFinite));
+  const step = Math.max(1, Math.floor(pts.length / 1500)); // basta meno precisione per disegnare
+  return (gpxCoordsCache[g.id] = pts.filter((_, i) => i % step === 0 || i === pts.length - 1));
+}
+
+// Mappa in cima alla scheda Tappe (serve internet per lo sfondo della cartina).
+let tmap = null;
+function drawMap() {
+  const el = $('#tmap');
+  if (tmap) { tmap.remove(); tmap = null; }
+  if (!el) return;
+  if (!navigator.onLine) { el.innerHTML = '<div class="map-off">🗺️ La mappa si vede con internet.<br>I file GPX restano disponibili qui sotto.</div>'; return; }
+  tmap = L.map(el, { zoomControl: false, attributionControl: false, scrollWheelZoom: false });
+  L.control.attribution({ position: 'topright', prefix: false }).addTo(tmap);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap' }).addTo(tmap);
+  const bounds = [];
+  sortedStages().forEach((st, n) => {
+    const g = stageGpx(st.id)[0];
+    if (!g) return;
+    const pts = gpxCoords(g);
+    if (!pts.length) return;
+    L.polyline(pts, { color: st.status === 'prevista' ? '#f4c25b' : '#e0703f', weight: 4, opacity: 0.95, dashArray: st.status === 'prevista' ? '6 6' : null }).addTo(tmap);
+    L.marker(pts[0], { icon: L.divIcon({ className: 'map-num', html: `<span class="${st.status === 'prevista' ? 'p' : ''}">${n}</span>`, iconSize: [24, 24] }) }).addTo(tmap);
+    bounds.push(...pts);
+  });
+  S.gpx.filter((g) => !g.stageId).forEach((g) => { const pts = gpxCoords(g); if (pts.length) { L.polyline(pts, { color: '#a8998a', weight: 3 }).addTo(tmap); bounds.push(...pts); } });
+  if (bounds.length) tmap.fitBounds(bounds, { padding: [18, 18] });
+}
+
 function tabTappe() {
   const st = sortedStages();
   const done = st.filter((s) => s.status !== 'prevista');
   const km = done.reduce((s, x) => s + stageKm(x), 0);
   const days = new Set(done.map((s) => s.date).filter(Boolean)).size;
   const kmPlan = st.filter((s) => s.status === 'prevista').reduce((s, x) => s + stageKm(x), 0);
+  const maxKm = Math.max(1, ...st.map(stageKm));
+  const hasGpx = S.gpx.length > 0;
   const list = st.map((s, n) => {
     const k = stageKm(s);
     const gpx = stageGpx(s.id);
     const dur = duration(s.depTime, s.arrTime);
-    const sleep = SLEEP.find((x) => x[0] === s.sleep);
-    return `<div class="card ${s.status === 'prevista' ? 'planned' : ''}${hlCls('stages', s.id)}">${hlTag('stages', s.id)}
+    const planned = s.status === 'prevista';
+    return `<div class="st${planned ? ' plan' : ''}${hlCls('stages', s.id)}"><div class="st-n">${n}</div>${hlTag('stages', s.id)}
       <button class="plain" data-a="edit-stage" data-id="${s.id}">
-        <div class="stage-n">Tappa ${n}</div>
-        <div class="row"><div class="title">${esc(s.from || '?')} → ${esc(s.to || '?')}</div><div class="amt">${k ? `${k} km` : ''}</div></div>
-        <div class="muted small">${s.status === 'prevista' ? '📝 Prevista · ' : ''}${dayLabel(s.date)}${s.depTime ? ` · ${s.depTime}` : ''}${s.arrTime ? `–${s.arrTime}` : ''}${dur ? ` (${dur})` : ''}${s.sleep ? ` · ${sleep ? sleep[1] : ''}` : ''}${s._pending ? ' · ⏳' : ''}</div>
-        ${s.notes ? `<div class="small">${esc(s.notes)}</div>` : ''}
+        <div class="row"><div class="title">${esc(s.from || '?')} → ${esc(s.to || '?')}</div><div class="amt">${k ? `${k.toLocaleString('it-IT')} km` : ''}</div></div>
+        <div class="muted small">${planned ? '📝 prevista' : '✅ fatta'} · ${dayLabel(s.date)}${s.depTime ? ` · ${s.depTime}` : ''}${s.arrTime ? `–${s.arrTime}` : ''}${dur ? ` (${dur})` : ''}${s.sleep ? ` · ${sleepLabel(s.sleep)}` : ''}${s._pending ? ' · ⏳' : ''}</div>
+        ${s.notes ? `<div class="small st-note">${esc(s.notes)}</div>` : ''}
+        ${k ? `<div class="kmbar"><i style="width:${Math.round((k / maxKm) * 100)}%"></i></div>` : ''}
       </button>
-      ${s.from && s.to ? `<button class="pill maps" data-a="maps" data-id="${s.id}">🗺️ Apri in Google Maps</button>` : ''}
-      <div class="gpx-box">
-        ${gpx.map((g, i) => gpxRow(g, `GPX ${i + 1}`)).join('')}
-        <label class="pill gpx-up">📁 ${gpx.length ? 'Carica un altro GPX' : 'Carica GPX'}<input type="file" class="gpxIn" data-stage="${s.id}" hidden></label>
+      <div class="chips st-chips">
+        ${gpx.map((g, i) => `<button class="chip-b${hlCls('gpx', g.id)}" data-a="gpx-menu" data-id="${g.id}" data-n="${i + 1}">🗺️ GPX ${i + 1}</button>`).join('')}
+        <label class="chip-b">＋ GPX<input type="file" class="gpxIn" data-stage="${s.id}" hidden></label>
+        ${s.from && s.to ? `<button class="chip-b" data-a="maps" data-id="${s.id}">📍 Maps</button>` : ''}
       </div>
     </div>`;
   }).join('');
   return `
-    <div class="summary three">
-      <div><div class="muted small">Km fatti</div><div class="big">${km.toLocaleString('it-IT')}</div></div>
-      <div><div class="muted small">Giorni</div><div class="big">${days}</div></div>
-      <div><div class="muted small">Media/giorno</div><div class="big">${days ? Math.round(km / days) : 0}</div></div>
+    ${hasGpx ? `<div class="map-wrap"><div id="tmap"></div><div class="map-chip">🏍️ ${(km + kmPlan).toLocaleString('it-IT')} km · ${st.length} tappe</div></div>` : ''}
+    <div class="stats">
+      <div class="stat"><div class="l">Km fatti</div><div class="v">${km.toLocaleString('it-IT')}</div></div>
+      <div class="stat"><div class="l">Giorni</div><div class="v">${days}</div></div>
+      <div class="stat"><div class="l">Media/giorno</div><div class="v">${days ? Math.round(km / days) : 0}</div></div>
     </div>
     ${kmPlan ? `<p class="muted small">Tappe previste ancora da fare: ${kmPlan.toLocaleString('it-IT')} km</p>` : ''}
     <div class="row gap"><button class="btn" data-a="new-stage">＋ Tappa</button><button class="btn ghost" data-a="new-stage" data-plan="1">📝 Tappa prevista</button></div>
-    ${list || '<p class="muted center">Nessuna tappa ancora.</p>'}
+    ${list ? `<div class="tl">${list}</div>` : '<p class="muted center">Nessuna tappa ancora.</p>'}
     ${gpxSection()}`;
+}
+
+function modalGpxMenu() {
+  const g = S.gpx.find((x) => x.id === S.form.id);
+  if (!g) return '<div class="sheet small-sheet"><main class="pad"><p>File non trovato.</p><button class="btn ghost" data-a="close">Chiudi</button></main></div>';
+  const st = S.stages.find((x) => x.id === g.stageId);
+  return `<div class="sheet small-sheet"><main class="pad">
+    <h2>🗺️ GPX ${S.form.n}${st ? ` · Tappa ${stageNum(st.id)}` : ''}</h2>
+    <div class="card"><b>${esc(g.name)}</b>
+      <div class="muted small">${g.km ? `${g.km} km · ` : ''}${g.points || 0} punti${g.simplified ? ' · alleggerito' : ''}</div>
+      <div class="muted small">Caricato da ${esc(g.uploadedBy || '?')}${g.createdAt ? `, ${when(g.createdAt)}` : ''}</div></div>
+    <button class="btn" data-a="gpx-dl" data-id="${g.id}">⬇️ Scarica / apri</button>
+    <p class="muted small">Ti fa scegliere l'app: OsmAnd, un navigatore da moto o "Salva sul telefono".</p>
+    <button class="btn ghost" data-a="gpx-del" data-id="${g.id}">🗑️ Elimina questo GPX</button>
+    <button class="btn ghost" data-a="close">Chiudi</button>
+  </main></div>`;
 }
 
 // ---------- file GPX ----------
@@ -644,6 +738,8 @@ function tabViaggio() {
         <label class="grow">Ora<input type="time" data-t="startTime" value="${esc(S.trip.startTime || '')}"></label>
       </div>
       <p class="small muted">Con la data di partenza compare il conto alla rovescia.</p>
+      <div class="lbl">Copertina</div>
+      <div class="covers">${Object.entries(COVERS).map(([k, c]) => `<button class="cover-opt${(S.trip.cover || 'deserto') === k ? ' on' : ''}" data-a="cover" data-k="${k}">${coverSvg(k)}<span>${c.name}</span></button>`).join('')}</div>
     </div>
     <h2>Partecipanti</h2>
     <div class="card">
@@ -673,7 +769,7 @@ function renderModal() {
   if (!S.modal) { if (el) el.remove(); document.body.classList.remove('lock'); return; }
   if (!el) { el = document.createElement('div'); el.id = 'modal'; document.body.appendChild(el); }
   document.body.classList.add('lock');
-  el.innerHTML = { expense: modalExpense, transfer: modalTransfer, stage: modalStage, saved: modalSaved, deltrip: modalDelTrip, conv: modalConv, share: modalShare }[S.modal]();
+  el.innerHTML = { expense: modalExpense, transfer: modalTransfer, stage: modalStage, saved: modalSaved, deltrip: modalDelTrip, conv: modalConv, share: modalShare, gpxmenu: modalGpxMenu }[S.modal]();
   if (S.modal === 'expense') updatePreview();
 }
 
@@ -1179,8 +1275,9 @@ async function onClick(ev) {
       S.form = { title: '✅ Messaggio pubblicato', msg: `📌 ${myName()} ha scritto in bacheca\n👉 ${tripLink()}` }; S.modal = 'share'; renderModal(); break;
     }
     case 'post-del': if (confirm('Eliminare il messaggio?')) S.db.deleteItem(S.tripId, 'posts', id); break;
+    case 'gpx-menu': S.form = { id, n: b.dataset.n }; S.modal = 'gpxmenu'; renderModal(); break;
     case 'gpx-dl': { const g = S.gpx.find((x) => x.id === id); download(`${g.name}.gpx`, g.text, 'application/gpx+xml'); break; }
-    case 'gpx-del': if (confirm('Eliminare il file GPX per tutti?')) S.db.deleteItem(S.tripId, 'gpx', id); break;
+    case 'gpx-del': if (confirm('Eliminare il file GPX per tutti?')) { S.db.deleteItem(S.tripId, 'gpx', id); if (S.modal === 'gpxmenu') { S.modal = null; S.form = null; renderModal(); } } break;
     case 'wa-send': waOpen(f.msg); break;
     case 'wa-update': waOpen(updateMsg()); S.justUpdated = false; render(); break;
     case 'hide-updated': S.justUpdated = false; render(); break;
@@ -1203,6 +1300,7 @@ async function onClick(ev) {
       else { S.joinCode = ''; S.msg = txt ? 'Negli appunti non c\'è un invito. Copia il link che ti hanno mandato e riprova, oppure incollalo qui sotto.' : ''; render(); }
       break;
     }
+    case 'cover': S.db.updateTrip(S.tripId, { cover: b.dataset.k }); break;
     case 'conv': S.modal = 'conv'; S.form = {}; S.rateMsg = ''; renderModal(); setTimeout(() => $('[data-cv=mad]')?.focus(), 50); fetchRate(10); break;
     case 'export-csv': download(`${S.trip.name}-spese.csv`, expensesCsv(), 'text/csv'); break;
     default: break;

@@ -6,6 +6,8 @@
 <title>Viaggi in Moto</title>
 <meta name="theme-color" content="#c4572e">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="leaflet.css">
+<link rel="preload" href="fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,6 +15,11 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Viaggi Moto">
 <style>
+@font-face{font-family:Inter;font-style:normal;font-weight:400;font-display:swap;src:url(fonts/inter-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:Inter;font-style:normal;font-weight:600;font-display:swap;src:url(fonts/inter-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:Inter;font-style:normal;font-weight:700;font-display:swap;src:url(fonts/inter-latin-700-normal.woff2) format('woff2')}
+@font-face{font-family:Inter;font-style:normal;font-weight:800;font-display:swap;src:url(fonts/inter-latin-800-normal.woff2) format('woff2')}
+@font-face{font-family:Inter;font-style:normal;font-weight:900;font-display:swap;src:url(fonts/inter-latin-900-normal.woff2) format('woff2')}
 :root{
   --bg:#f6efe4;--card:#fffaf2;--ink:#2b2118;--muted:#8a7a68;--line:#e7dccb;
   --acc:#c4572e;--acc-ink:#fff;--pos:#2f7d4f;--neg:#b3392b;--soft:#efe3d0;
@@ -22,7 +29,7 @@
   --bg:#1c1713;--card:#28211b;--ink:#f3ebe0;--muted:#a8998a;--line:#3a3028;
   --acc:#e0703f;--pos:#6cc38f;--neg:#ff8a7a;--soft:#342a22;}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 body.lock{overflow:hidden}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
 input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 12px;width:100%;margin-top:4px;min-width:0}
@@ -118,14 +125,85 @@ input.conv{font-size:26px;font-weight:700;padding:14px}
 .gpx-box{margin-top:10px;border-top:1px dashed var(--line);padding-top:8px}
 .gpx-row{padding:6px 0;border-bottom:1px solid var(--line)}.gpx-row.is-new{border:2px solid var(--acc);border-radius:10px;padding:6px 8px;margin:4px 0}
 .gpx-up{display:inline-block;margin-top:8px;cursor:pointer;color:var(--ink);font-size:15px}
+
+/* ===== nuova grafica ===== */
+.cover{position:relative;height:186px;border-radius:20px;overflow:hidden;margin:4px 0 0;color:#fff}
+.cover-art{position:absolute;inset:0;width:100%;height:100%}
+.cover-txt{position:absolute;left:16px;right:16px;bottom:48px;display:flex;align-items:flex-end;gap:12px;text-shadow:0 2px 10px rgba(0,0,0,.35)}
+.cd-big{font-size:54px;font-weight:900;line-height:.85;letter-spacing:-1px}
+.cd-unit{font-weight:800;font-size:16px;line-height:1.2}.cd-sub{font-size:12px;opacity:.92;font-weight:600;line-height:1.25}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:-34px 8px 12px;position:relative}
+.map-wrap+.stats{margin-top:-30px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:9px 11px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.stat .l{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-weight:700}.stat .v{font-size:18px;font-weight:800;white-space:nowrap}
+.btn{border-radius:14px;transition:transform .08s}.btn:not(.ghost):not(.danger):not(.wa){background:linear-gradient(135deg,#e47a49,#c4572e);box-shadow:0 6px 16px rgba(224,112,63,.3)}
+.btn:active,.pill:active,.chip-b:active,.exp:active{transform:scale(.97)}
+.day{display:flex;justify-content:space-between;text-transform:uppercase;letter-spacing:.07em;font-size:11.5px;font-weight:700;margin:16px 4px 6px}
+.exp{display:block;width:100%;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 12px;margin:0 0 8px;transition:transform .08s}
+.exp-in{display:flex;align-items:center;gap:12px}
+.ic{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;flex:none}
+.exp-mid{flex:1;min-width:0}.exp-mid .title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:12.5px;color:var(--muted);display:flex;align-items:center;flex-wrap:wrap;gap:2px}
+.avs{display:inline-flex;margin-right:6px}.avs .av{margin-right:-5px;border:2px solid var(--card)}
+.av{display:inline-grid;place-items:center;border-radius:50%;font-weight:800;color:#1c1713;flex:none;line-height:1}
+.exp-amt{text-align:right;font-weight:800;white-space:nowrap}.exp-amt small{display:block;font-weight:600;color:var(--muted);font-size:12px}
+.exp-amt small.pos{color:var(--pos)}.exp-amt small.neg{color:var(--neg)}
+.nav{left:10px;right:10px;bottom:calc(10px + var(--safe-b));border-radius:22px;border:1px solid var(--line);padding:7px 4px;box-shadow:0 8px 24px rgba(0,0,0,.25);background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(10px)}
+.nav button{font-size:11px;gap:3px}
+.nav .nic{position:relative;display:grid;place-items:center;width:46px;height:32px;border-radius:12px;opacity:1!important;font-size:inherit!important}
+.nav button.on .nic{background:var(--acc);color:#fff}
+.nav button.on{color:var(--acc)}
+.nbadge{top:-5px;right:-4px}
+.with-nav{padding-bottom:calc(104px + var(--safe-b))}
+.anim{animation:fadeup .22s ease-out}
+@keyframes fadeup{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+#modal{animation:fadein .15s ease-out}#modal .sheet{animation:slideup .22s ease-out}
+@keyframes fadein{from{opacity:0}}@keyframes slideup{from{transform:translateY(40px);opacity:.4}}
+/* saldi */
+.person{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px 14px;margin:0 0 10px}
+.prow{display:flex;align-items:center;gap:12px}.pamt{text-align:right;font-weight:900;font-size:18px;white-space:nowrap}.pamt .small{font-weight:600}
+.bar{height:9px;border-radius:999px;background:var(--soft);position:relative;margin:12px 0 2px;overflow:hidden}
+.bar::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;background:var(--line)}
+.fill{position:absolute;top:0;bottom:0;border-radius:999px}.f-pos{background:var(--pos)}.f-neg{background:var(--neg)}
+.move{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 12px;margin-bottom:8px}
+.arrow{flex:1;position:relative;text-align:center;border-top:2px dashed var(--muted);margin-top:14px;padding-top:2px}
+.arrow b{position:absolute;left:50%;top:-24px;transform:translateX(-50%);white-space:nowrap;font-size:15px}
+.arrow span{font-size:11px;color:var(--muted)}
+.donutw{display:flex;gap:14px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px}
+.donut{flex:none;color:var(--ink)}.leg div{font-size:13px;display:flex;align-items:center;gap:6px;margin:4px 0;flex-wrap:wrap}.sw{width:10px;height:10px;border-radius:3px;flex:none}
+/* tappe */
+.map-wrap{position:relative;border-radius:20px;overflow:hidden;margin:4px 0 0;border:1px solid var(--line)}
+#tmap{height:190px;background:var(--soft)}
+.map-off{height:100%;display:grid;place-items:center;text-align:center;color:var(--muted);font-size:13px;padding:10px}
+.map-chip{position:absolute;left:10px;top:10px;z-index:500;background:rgba(0,0,0,.55);color:#fff;font-size:12px;font-weight:700;border-radius:10px;padding:5px 9px}
+.map-num span{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#e0703f;color:#fff;font:800 12px Inter,sans-serif;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.map-num span.p{background:#f4c25b;color:#3b2a1e}
+.leaflet-control-attribution{font-size:9px!important}
+.tl{position:relative;padding-left:34px;margin-top:10px}
+.tl::before{content:"";position:absolute;left:13px;top:12px;bottom:12px;width:3px;border-radius:3px;background:linear-gradient(var(--acc),#f4c25b)}
+.st{position:relative;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 12px;margin-bottom:12px}
+.st.plan{border-style:dashed}
+.st-n{position:absolute;left:-35px;top:10px;width:30px;height:30px;border-radius:50%;background:var(--acc);color:#fff;font-weight:900;display:grid;place-items:center;border:3px solid var(--bg);font-size:13px;z-index:1}
+.st.plan .st-n{background:var(--soft);color:var(--acc)}
+.st-note{margin-top:3px}
+.kmbar{height:6px;border-radius:999px;background:var(--soft);margin-top:8px;overflow:hidden}.kmbar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),#f4c25b);border-radius:999px}
+.st.plan .kmbar i{opacity:.55}
+.st-chips{margin-top:9px}
+.chip-b{font-size:13px;background:var(--soft);border-radius:999px;padding:5px 11px;color:var(--ink);cursor:pointer;display:inline-block;transition:transform .08s}
+.chip-b.is-new{box-shadow:0 0 0 2px var(--acc)}
+/* copertine */
+.covers{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:6px}
+.cover-opt{position:relative;border-radius:12px;overflow:hidden;height:64px;border:2px solid transparent;padding:0}
+.cover-opt.on{border-color:var(--acc)}
+.cover-opt span{position:absolute;left:0;right:0;bottom:0;font-size:11px;font-weight:700;color:#fff;background:rgba(0,0,0,.35);text-align:center;padding:2px 0}
 #update{position:fixed;left:12px;right:12px;bottom:calc(80px + var(--safe-b));z-index:30;background:var(--ink);color:var(--bg);padding:12px 14px;border-radius:12px;display:none;text-align:center;font-weight:600}
 </style>
 </head>
 <body>
 <div id="app"></div>
 <button id="update">🔄 Nuova versione disponibile · tocca per aggiornare</button>
-<script>window.APP_VERSION = '202611300810';</script>
-<script type="module" src="app.js?v=202611300810"></script>
+<script>window.APP_VERSION = '202612032123';</script>
+<script type="module" src="app.js?v=202612032123"></script>
 <script>
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').then(function (reg) {

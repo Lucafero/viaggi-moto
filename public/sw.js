@@ -1,7 +1,8 @@
 // Tiene l'app salvata sul telefono, così si apre anche senza rete.
 const VERSION = '__VERSION__';
 const CACHE = `viaggi-moto-${VERSION}`;
-const FILES = ['./', 'index.html', `app.js?v=${VERSION}`, 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const FILES = ['./', 'index.html', `app.js?v=${VERSION}`, 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'leaflet.css',
+  ...[400, 600, 700, 800, 900].map((w) => `fonts/inter-latin-${w}-normal.woff2`)];
 
 self.addEventListener('install', (e) => {
   // cache: 'reload' scavalca la cache del browser, così non salviamo file di una versione vecchia.

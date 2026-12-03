@@ -8,6 +8,7 @@ fs.mkdirSync(out, { recursive: true });
 await build({ entryPoints: [mock ? 'src/main-mock.js' : 'src/main.js'], bundle: true, minify: true, format: 'esm', target: ['es2020', 'safari15'], outfile: `${out}/app.js` });
 for (const f of fs.readdirSync('public')) {
   const src = `public/${f}`;
+  if (fs.statSync(src).isDirectory()) { fs.cpSync(src, `${out}/${f}`, { recursive: true }); continue; }
   if (/\.(html|js|webmanifest)$/.test(f)) fs.writeFileSync(`${out}/${f}`, fs.readFileSync(src, 'utf8').replaceAll('__VERSION__', version));
   else fs.copyFileSync(src, `${out}/${f}`);
 }
