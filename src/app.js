@@ -572,27 +572,70 @@ function gpxCoords(g) {
 
 // Mappa in cima alla scheda Tappe (serve internet per lo sfondo della cartina).
 let tmap = null;
+// Disegna tracce e numeri delle tappe su una mappa. full: mappa a tutto schermo (con popup).
+function addRoutes(map, full) {
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
+  const bounds = [];
+  sortedStages().forEach((st, n) => {
+    const gpx = stageGpx(st.id);
+    gpx.forEach((g, i) => {
+      const pts = gpxCoords(g);
+      if (!pts.length) return;
+      const planned = st.status === 'prevista';
+      const line = L.polyline(pts, { color: planned ? '#f4c25b' : '#e0703f', weight: i ? 3 : (full ? 5 : 4), opacity: i ? 0.6 : 0.95, dashArray: planned ? '6 6' : null }).addTo(map);
+      if (full) line.bindPopup(`<b>Tappa ${n}</b><br>${esc(st.from || '?')} → ${esc(st.to || '?')}<br>GPX ${i + 1}${g.km ? ` · ${g.km} km` : ''}`);
+      if (i === 0) {
+        const mk = L.marker(pts[0], { icon: L.divIcon({ className: 'map-num', html: `<span class="${planned ? 'p' : ''}">${n}</span>`, iconSize: [24, 24] }) }).addTo(map);
+        if (full) mk.bindPopup(`<b>Tappa ${n}</b><br>${esc(st.from || '?')} → ${esc(st.to || '?')}<br>${dayLabel(st.date)}${stageKm(st) ? ` · ${stageKm(st)} km` : ''}`);
+      }
+      bounds.push(...pts);
+    });
+  });
+  S.gpx.filter((g) => !g.stageId || !S.stages.some((x) => x.id === g.stageId)).forEach((g) => {
+    const pts = gpxCoords(g);
+    if (pts.length) { L.polyline(pts, { color: '#a8998a', weight: 3 }).addTo(map); bounds.push(...pts); }
+  });
+  if (bounds.length) map.fitBounds(bounds, { padding: [24, 24] });
+}
+
+// Anteprima ferma in cima alla scheda: si tocca per aprirla a tutto schermo.
 function drawMap() {
   const el = $('#tmap');
   if (tmap) { tmap.remove(); tmap = null; }
   if (!el) return;
   if (!navigator.onLine) { el.innerHTML = '<div class="map-off">🗺️ La mappa si vede con internet.<br>I file GPX restano disponibili qui sotto.</div>'; return; }
-  tmap = L.map(el, { zoomControl: false, attributionControl: false, scrollWheelZoom: false });
+  tmap = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, doubleClickZoom: false, scrollWheelZoom: false, boxZoom: false, keyboard: false, tap: false });
   L.control.attribution({ position: 'topright', prefix: false }).addTo(tmap);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap' }).addTo(tmap);
-  const bounds = [];
-  sortedStages().forEach((st, n) => {
-    const g = stageGpx(st.id)[0];
-    if (!g) return;
-    const pts = gpxCoords(g);
-    if (!pts.length) return;
-    L.polyline(pts, { color: st.status === 'prevista' ? '#f4c25b' : '#e0703f', weight: 4, opacity: 0.95, dashArray: st.status === 'prevista' ? '6 6' : null }).addTo(tmap);
-    L.marker(pts[0], { icon: L.divIcon({ className: 'map-num', html: `<span class="${st.status === 'prevista' ? 'p' : ''}">${n}</span>`, iconSize: [24, 24] }) }).addTo(tmap);
-    bounds.push(...pts);
-  });
-  S.gpx.filter((g) => !g.stageId).forEach((g) => { const pts = gpxCoords(g); if (pts.length) { L.polyline(pts, { color: '#a8998a', weight: 3 }).addTo(tmap); bounds.push(...pts); } });
-  if (bounds.length) tmap.fitBounds(bounds, { padding: [18, 18] });
+  addRoutes(tmap, false);
 }
+
+// Mappa a tutto schermo: si sposta e si ingrandisce con le dita; la freccia (o il tasto indietro del telefono) la chiude.
+let fullMap = null;
+function openMapFull() {
+  if (!navigator.onLine || $('#mapfull')) return;
+  const box = document.createElement('div');
+  box.id = 'mapfull';
+  const st = sortedStages();
+  box.innerHTML = `<div id="fmap"></div>
+    <button class="mf-back" data-a="map-close" aria-label="Indietro">‹</button>
+    <div class="mf-title">${esc(S.trip.name)} · ${st.length} tappe</div>`;
+  document.body.appendChild(box);
+  document.body.classList.add('lock');
+  fullMap = L.map('fmap', { zoomControl: false, attributionControl: false });
+  L.control.zoom({ position: 'bottomright' }).addTo(fullMap);
+  L.control.attribution({ position: 'bottomleft', prefix: false }).addTo(fullMap);
+  addRoutes(fullMap, true);
+  history.pushState({ mapfull: 1 }, '');
+}
+function closeMapFull(fromHistory) {
+  const box = $('#mapfull');
+  if (!box) return;
+  if (fullMap) { fullMap.remove(); fullMap = null; }
+  box.remove();
+  if (!S.modal) document.body.classList.remove('lock');
+  if (!fromHistory && history.state?.mapfull) history.back();
+}
+window.addEventListener('popstate', () => closeMapFull(true));
 
 function tabTappe() {
   const st = sortedStages();
@@ -622,7 +665,7 @@ function tabTappe() {
     </div>`;
   }).join('');
   return `
-    ${hasGpx ? `<div class="map-wrap"><div id="tmap"></div><div class="map-chip">🏍️ ${(km + kmPlan).toLocaleString('it-IT')} km · ${st.length} tappe</div></div>` : ''}
+    ${hasGpx ? `<div class="map-wrap" data-a="map-open"><div id="tmap"></div><div class="map-chip">🏍️ ${(km + kmPlan).toLocaleString('it-IT')} km · ${st.length} tappe</div>${navigator.onLine ? '<div class="map-zoom">⤢ Tocca per ingrandire</div>' : ''}</div>` : ''}
     <div class="stats">
       <div class="stat"><div class="l">Km fatti</div><div class="v">${km.toLocaleString('it-IT')}</div></div>
       <div class="stat"><div class="l">Giorni</div><div class="v">${days}</div></div>
@@ -1300,6 +1343,8 @@ async function onClick(ev) {
       else { S.joinCode = ''; S.msg = txt ? 'Negli appunti non c\'è un invito. Copia il link che ti hanno mandato e riprova, oppure incollalo qui sotto.' : ''; render(); }
       break;
     }
+    case 'map-open': openMapFull(); break;
+    case 'map-close': closeMapFull(false); break;
     case 'cover': S.db.updateTrip(S.tripId, { cover: b.dataset.k }); break;
     case 'conv': S.modal = 'conv'; S.form = {}; S.rateMsg = ''; renderModal(); setTimeout(() => $('[data-cv=mad]')?.focus(), 50); fetchRate(10); break;
     case 'export-csv': download(`${S.trip.name}-spese.csv`, expensesCsv(), 'text/csv'); break;
