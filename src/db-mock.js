@@ -5,6 +5,8 @@ let data = load();
 const save = () => localStorage.setItem(KEY, JSON.stringify(data));
 const subs = new Set();
 const emit = () => subs.forEach((f) => f());
+// Come setDoc con merge di Firestore: le mappe annidate si uniscono, non si sostituiscono.
+const deepMerge = (t, p) => { for (const [k, v] of Object.entries(p)) { if (v && typeof v === 'object' && !Array.isArray(v) && t[k] && typeof t[k] === 'object') deepMerge(t[k], v); else t[k] = v; } };
 
 export const db = {
   async init() { return { uid: 'mock' }; },
@@ -15,7 +17,7 @@ export const db = {
     const f = () => { const t = data.trips[id]; if (t) { const { _c, ...r } = t; cb(r); } };
     subs.add(f); f(); return () => subs.delete(f);
   },
-  updateTrip(id, patch) { Object.assign(data.trips[id], patch); save(); emit(); },
+  updateTrip(id, patch) { deepMerge(data.trips[id], patch); save(); emit(); },
   watchColl(tripId, name, cb) {
     const f = () => {
       const c = (data.trips[tripId]?._c || {})[name] || {};

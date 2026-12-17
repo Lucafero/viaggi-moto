@@ -747,9 +747,51 @@ async function uploadGpx(file, stageId = null) {
 const linkify = (t) => esc(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g, '<br>');
 const when = (ms) => new Date(ms).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
+// Assicurazioni consigliate per il Marocco. Ognuno segna se l'ha fatta (salvato nel viaggio, campo ins).
+const INSURANCES = [
+  { k: 'rc', icon: '📄', title: 'RC moto di frontiera', tag: 'Obbligatoria se la tua non copre il Marocco',
+    text: 'Linear e quasi tutte le compagnie italiane escludono il Marocco: controlla la casella MA sulla carta verde, se è barrata non sei coperto. Si fa agli sportelli della dogana al porto di Tanger Med, circa 60–80 € per due settimane. Copre solo i danni a terzi.' },
+  { k: 'ass', icon: '🛠️', title: 'Assistenza stradale moto', tag: 'Facoltativa, consigliata',
+    text: "L'assistenza BMW (Mobile Care) e quella delle polizze italiane di solito non valgono in Marocco. Europ Assistance Moto Noproblem, versione Plus, include il Marocco ed esiste anche semestrale: soccorso per guasto e incidente, recupero della moto.",
+    link: 'https://www.europassistance.it/prodotti-per-te/mobilita/moto-noproblem' },
+  { k: 'san', icon: '🏥', title: 'Assicurazione sanitaria di viaggio', tag: 'Facoltativa, consigliata',
+    text: 'Per esempio Heymondo. Prima di comprarla controlla nelle condizioni che copra gli incidenti mentre guidi una moto di grossa cilindrata: alcune polizze viaggio li escludono.' },
+];
+
+function insuranceCard() {
+  const ins = S.trip?.ins || {};
+  const ms = members();
+  const open = !!local.insOpen;
+  const done = INSURANCES.filter((x) => ins[x.k]?.[me()]).length;
+  return `
+    <div class="card">
+      <button class="plain row" style="width:100%;text-align:left" data-a="ins-toggle">
+        <b>🛡️ Assicurazioni per il Marocco</b><span class="muted small" style="white-space:nowrap">${me() ? `${done}/${INSURANCES.length} fatte ` : ''}${open ? '▲' : '▼'}</span>
+      </button>
+      ${open ? `
+      <p class="small muted">Promemoria per tutti: chi vuole le fa, chi non vuole no. Tocca "L'ho fatta" quando sei a posto, così gli altri lo vedono.</p>
+      ${INSURANCES.map((x) => {
+        const who = ms.filter((m) => ins[x.k]?.[m.id]);
+        const mine = !!ins[x.k]?.[me()];
+        return `<div class="line" style="padding:10px 0;border-top:1px solid var(--line)">
+          <div><b>${x.icon} ${x.title}</b></div>
+          <div class="small" style="color:var(--acc)">${x.tag}</div>
+          <p class="small">${esc(x.text)}</p>
+          ${x.link ? `<p class="small"><a href="${x.link}" target="_blank" rel="noopener">Vedi la polizza</a></p>` : ''}
+          <div class="row gap">
+            ${me() ? `<button class="pill${mine ? ' on' : ''}" data-a="ins-done" data-k="${x.k}">${mine ? "✅ L'ho fatta" : "L'ho fatta"}</button>` : ''}
+            <span class="small muted">${who.length ? `<span class="avs">${who.map((m) => avatar(ms, m.id, m.name)).join('')}</span>${who.map((m) => esc(m.name)).join(', ')}` : 'Nessuno ancora'}</span>
+          </div>
+        </div>`;
+      }).join('')}
+      <p class="small muted">Attenzione: infortuni del conducente e tutela legale della polizza italiana valgono dove vale la RC, quindi in Marocco di solito no.</p>` : ''}
+    </div>`;
+}
+
 function tabBacheca() {
   const posts = [...S.posts].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   return `
+    ${insuranceCard()}
     <div class="card">
       <textarea data-p="1" rows="3" placeholder="Scrivi un aggiornamento: traghetto prenotato, campeggio confermato, link utili…">${esc(S.postDraft)}</textarea>
       <button class="btn" data-a="post-send">Pubblica</button>
@@ -1345,6 +1387,12 @@ async function onClick(ev) {
     }
     case 'map-open': openMapFull(); break;
     case 'map-close': closeMapFull(false); break;
+    case 'ins-toggle': local.insOpen = !local.insOpen; saveLocal(); render(); break;
+    case 'ins-done': {
+      const k = b.dataset.k, cur = !!S.trip?.ins?.[k]?.[me()];
+      S.db.updateTrip(S.tripId, { ins: { [k]: { [me()]: !cur } } });
+      break;
+    }
     case 'cover': S.db.updateTrip(S.tripId, { cover: b.dataset.k }); break;
     case 'conv': S.modal = 'conv'; S.form = {}; S.rateMsg = ''; renderModal(); setTimeout(() => $('[data-cv=mad]')?.focus(), 50); fetchRate(10); break;
     case 'export-csv': download(`${S.trip.name}-spese.csv`, expensesCsv(), 'text/csv'); break;
