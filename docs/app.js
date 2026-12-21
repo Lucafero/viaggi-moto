@@ -152,7 +152,7 @@ This typically indicates that your device does not have a healthy Internet conne
       <div class="stat"><div class="l">Al giorno</div><div class="v">${n?me(Math.round(e/n)).replace(",00",""):"\u2014"}</div></div>
       <div class="stat"><div class="l">Il tuo saldo</div><div class="v ${r>0?"pos":r<0?"neg":""}">${r?ma(r).replace(",00",""):"0 \u20AC"}</div></div>
     </div>
-    <div class="row gap"><button class="btn" data-a="new-exp">\uFF0B Spesa</button><button class="btn ghost" data-a="new-transfer">\u21C4 Rimborso</button></div>
+    <div class="row gap"><button class="btn green" data-a="new-exp">\uFF0B Spesa</button><button class="btn ghost" data-a="new-transfer">\u21C4 Rimborso</button></div>
     ${B||'<p class="muted center">Nessuna spesa ancora.</p>'}`}var FC=()=>ou(y.expenses,Ne(),Ee())[ue()]?.net||0,lx=()=>{let i=(bt.balSeen||{})[y.tripId];return i!==void 0&&i!==FC()};function cx(){let i=ou(y.expenses,Ne(),Ee()),t=id(i),e=Ne(),n=Math.max(1,...e.map(D=>Math.abs(i[D.id]?.net||0))),r=e.map(D=>{let b=i[D.id]||{paid:0,used:0,net:0},k=b.net>0?"pos":b.net<0?"neg":"",J=b.net>0?"riceve":b.net<0?"deve dare":"in pari",Y=Math.round(Math.abs(b.net)/n*48);return`<div class="person">
       <div class="prow">${is(e,D.id,D.name,44)}
         <div class="grow"><b>${ht(D.name)}</b>${D.id===ue()?' <span class="muted small">(tu)</span>':""}<div class="muted small">pagato ${me(b.paid)} \xB7 consumato ${me(b.used)}</div></div>
@@ -389,6 +389,26 @@ leaflet/dist/leaflet-src.js:
   (* @preserve
    * Leaflet 1.9.4, a JS library for interactive maps. https://leafletjs.com
    * (c) 2010-2023 Vladimir Agafonkin, (c) 2010-2011 CloudMade
+   *)
+
+@firebase/util/dist/postinstall.mjs:
+@firebase/firestore/dist/common-C7fSmnBW.esm.js:
+@firebase/firestore/dist/common-C7fSmnBW.esm.js:
+  (**
+   * @license
+   * Copyright 2025 Google LLC
+   *
+   * Licensed under the Apache License, Version 2.0 (the "License");
+   * you may not use this file except in compliance with the License.
+   * You may obtain a copy of the License at
+   *
+   *   http://www.apache.org/licenses/LICENSE-2.0
+   *
+   * Unless required by applicable law or agreed to in writing, software
+   * distributed under the License is distributed on an "AS IS" BASIS,
+   * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   * See the License for the specific language governing permissions and
+   * limitations under the License.
    *)
 
 @firebase/util/dist/index.esm.js:
@@ -1305,25 +1325,6 @@ re2js/build/index.js:
   (**
    * @license
    * Copyright 2024 Google LLC
-   *
-   * Licensed under the Apache License, Version 2.0 (the "License");
-   * you may not use this file except in compliance with the License.
-   * You may obtain a copy of the License at
-   *
-   *   http://www.apache.org/licenses/LICENSE-2.0
-   *
-   * Unless required by applicable law or agreed to in writing, software
-   * distributed under the License is distributed on an "AS IS" BASIS,
-   * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   * See the License for the specific language governing permissions and
-   * limitations under the License.
-   *)
-
-@firebase/firestore/dist/common-C7fSmnBW.esm.js:
-@firebase/firestore/dist/common-C7fSmnBW.esm.js:
-  (**
-   * @license
-   * Copyright 2025 Google LLC
    *
    * Licensed under the Apache License, Version 2.0 (the "License");
    * you may not use this file except in compliance with the License.
