@@ -491,7 +491,7 @@ function tabSpese() {
       <div class="stat"><div class="l">Al giorno</div><div class="v">${days ? fmt(Math.round(tot / days)).replace(',00', '') : '—'}</div></div>
       <div class="stat"><div class="l">Il tuo saldo</div><div class="v ${net > 0 ? 'pos' : net < 0 ? 'neg' : ''}">${net ? fmtSigned(net).replace(',00', '') : '0 €'}</div></div>
     </div>
-    <div class="row gap"><button class="btn" data-a="new-exp">＋ Spesa</button><button class="btn ghost" data-a="new-transfer">⇄ Rimborso</button></div>
+    <div class="row gap"><button class="btn green" data-a="new-exp">＋ Spesa</button><button class="btn ghost" data-a="new-transfer">⇄ Rimborso</button></div>
     ${list || '<p class="muted center">Nessuna spesa ancora.</p>'}`;
 }
 
