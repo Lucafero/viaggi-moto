@@ -68,15 +68,8 @@ export const COVERS = {
     <g fill="#24553a">${[40, 95, 150, 205, 260, 315, 370].map((x, i) => `<path d="M${x} ${150 - (i % 3) * 18} l22 50 h-44z M${x} ${125 - (i % 3) * 18} l17 38 h-34z"/>`).join('')}</g>
     <path d="M0 185 Q200 160 400 185 V200 H0Z" fill="#1d3f2b"/>` },
 };
-const MOROCCO_FLAG = `<div class="morocco-flag" aria-hidden="true"><span class="flag-pole"></span><svg viewBox="0 0 150 96" role="presentation">
-  <defs><linearGradient id="cv-ma-flag" x1="0" x2="1"><stop offset="0" stop-color="#8f1118"/><stop offset=".28" stop-color="#c1272d"/><stop offset=".52" stop-color="#e0443e"/><stop offset=".76" stop-color="#a51b22"/><stop offset="1" stop-color="#7d0d14"/></linearGradient></defs>
-  <path d="M2 8 C34 -2 62 15 94 7 C116 2 134 5 148 10 L148 88 C122 79 98 94 68 87 C42 81 20 88 2 84Z" fill="url(#cv-ma-flag)"/>
-  <path d="M75 23 L89.7 68.2 L51.2 40.3 L98.8 40.3 L60.3 68.2Z" fill="none" stroke="#08733d" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M2 8 C34 -2 62 15 94 7 C116 2 134 5 148 10 L148 88 C122 79 98 94 68 87 C42 81 20 88 2 84Z" fill="none" stroke="rgba(255,255,255,.22)"/>
-</svg></div>`;
-
 export const coverSvg = (key) => key === 'marocco'
-  ? `<div class="cover-photo"><img src="${MOROCCO_COVER}" alt=""><div class="cover-shade"></div>${MOROCCO_FLAG}</div>`
+  ? `<div class="cover-photo"><img src="${MOROCCO_COVER}" alt=""><div class="cover-shade"></div></div>`
   : `<svg class="cover-art" viewBox="0 0 400 200" preserveAspectRatio="xMidYMid slice">${(COVERS[key] || COVERS.deserto).art}</svg>`;
 
 // Grafico a ciambella. parts: [{value, color}]
