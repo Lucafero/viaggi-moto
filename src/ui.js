@@ -68,9 +68,102 @@ export const COVERS = {
     <g fill="#24553a">${[40, 95, 150, 205, 260, 315, 370].map((x, i) => `<path d="M${x} ${150 - (i % 3) * 18} l22 50 h-44z M${x} ${125 - (i % 3) * 18} l17 38 h-34z"/>`).join('')}</g>
     <path d="M0 185 Q200 160 400 185 V200 H0Z" fill="#1d3f2b"/>` },
 };
-export const coverSvg = (key) => key === 'marocco'
-  ? `<div class="cover-photo"><img src="${MOROCCO_COVER}" alt=""><div class="cover-shade"></div></div>`
+export const coverSvg = (key, animated = false) => key === 'marocco'
+  ? `<div class="cover-photo"><img src="${MOROCCO_COVER}" alt="">${animated ? '<canvas data-morocco-flag aria-hidden="true"></canvas>' : ''}<div class="cover-shade"></div></div>`
   : `<svg class="cover-art" viewBox="0 0 400 200" preserveAspectRatio="xMidYMid slice">${(COVERS[key] || COVERS.deserto).art}</svg>`;
+
+// Anima soltanto la bandiera già presente nella fotografia: ridisegna sottili
+// strisce verticali con un'onda lenta, senza video e senza file aggiuntivi.
+export function initCoverAnimations(root = document) {
+  root.querySelectorAll('canvas[data-morocco-flag]:not([data-started])').forEach((canvas) => {
+    canvas.dataset.started = '1';
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const img = new Image();
+    img.src = MOROCCO_COVER;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    let last = 0;
+
+    const draw = (time = 0) => {
+      const box = canvas.getBoundingClientRect();
+      if (!box.width || !box.height || !img.naturalWidth) return false;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.round(box.width * dpr);
+      const height = Math.round(box.height * dpr);
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+
+      // Stesso ritaglio di object-fit: cover; object-position: 62% 58%.
+      const aspect = width / height;
+      const cropW = Math.min(img.naturalWidth, img.naturalHeight * aspect);
+      const cropH = cropW / aspect;
+      const cropX = (img.naturalWidth - cropW) * 0.62;
+      const cropY = (img.naturalHeight - cropH) * 0.58;
+      const scaleX = width / cropW;
+      const scaleY = height / cropH;
+      const mapX = (x) => (x - cropX) * scaleX;
+      const mapY = (y) => (y - cropY) * scaleY;
+
+      ctx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, width, height);
+
+      // Zona della bandiera nella fotografia 1400×700; l'asta è a x≈1299.
+      const flag = { x: 1028, y: 88, w: 270, h: 234, pole: 1298 };
+      // Copre la bandiera ferma con cielo vicino, poi la ridisegna a strisce.
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(mapX(flag.x), mapY(flag.y), flag.w * scaleX, flag.h * scaleY);
+      ctx.clip();
+      ctx.filter = `blur(${Math.max(1, dpr)}px)`;
+      ctx.drawImage(img, 752, flag.y, flag.w, flag.h,
+        mapX(flag.x), mapY(flag.y), flag.w * scaleX, flag.h * scaleY);
+      ctx.filter = 'none';
+
+      for (let sx = flag.x; sx < flag.pole; sx += 3) {
+        const distance = (flag.pole - sx) / flag.w;
+        const amplitude = 5.2 * Math.pow(distance, 0.8);
+        const phase = time * 0.0021 - sx * 0.018;
+        const dy = (Math.sin(phase) + Math.sin(phase * 0.63 + 1.3) * 0.35) * amplitude;
+        const dx = mapX(sx);
+        const dw = 3 * scaleX + 1;
+        ctx.drawImage(img, sx, flag.y, 3, flag.h,
+          dx, mapY(flag.y) + dy * scaleY, dw, flag.h * scaleY);
+        const light = Math.cos(phase) * 0.045 * distance;
+        if (light) {
+          ctx.fillStyle = light > 0
+            ? `rgba(255,255,255,${light})`
+            : `rgba(70,0,0,${-light})`;
+          ctx.fillRect(dx, mapY(flag.y) + dy * scaleY, dw, flag.h * scaleY);
+        }
+      }
+      ctx.restore();
+
+      // L'asta resta ferma sopra il tessuto.
+      ctx.drawImage(img, 1293, 68, 12, 562,
+        mapX(1293), mapY(68), 12 * scaleX, 562 * scaleY);
+      return true;
+    };
+
+    const frame = (time) => {
+      if (!canvas.isConnected) return;
+      if (!document.hidden && time - last >= 33) {
+        if (draw(time)) last = time;
+      }
+      requestAnimationFrame(frame);
+    };
+
+    const start = () => {
+      if (reduced) draw(0);
+      else requestAnimationFrame(frame);
+    };
+    if (img.complete && img.naturalWidth) start();
+    else {
+      img.addEventListener('load', start, { once: true });
+      img.addEventListener('error', () => canvas.remove(), { once: true });
+    }
+  });
+}
 
 // Grafico a ciambella. parts: [{value, color}]
 export function donut(parts, centerText) {

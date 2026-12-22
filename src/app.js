@@ -1,5 +1,5 @@
 import L from 'leaflet';
-import { catIcon, CAT_COLORS, avatar, memberColor, navIcon, COVERS, coverSvg, donut } from './ui.js';
+import { catIcon, CAT_COLORS, avatar, memberColor, navIcon, COVERS, coverSvg, initCoverAnimations, donut } from './ui.js';
 import {
   toCents, parseNum, fmt, fmtSigned, expenseEffect, balances, settle, stageKm, duration, toEur,
 } from './calc.js';
@@ -332,6 +332,7 @@ function render() {
   // Se un modulo è aperto non lo ridisegniamo: chi sta scrivendo non perde il cursore.
   if (!S.modal || !$('#modal')) renderModal();
   else if (S.modal === 'conv' && !document.activeElement?.matches?.('input')) renderModal();
+  initCoverAnimations(app);
   renderSync();
 }
 
@@ -450,7 +451,7 @@ const effectiveCover = () => {
 
 function coverHtml() {
   const c = countdown(S.trip?.startDate, S.trip?.startTime);
-  return `<div class="cover">${coverSvg(effectiveCover())}
+  return `<div class="cover">${coverSvg(effectiveCover(), true)}
     <div class="cover-txt">${c
       ? `<div class="cd-big">${c.big}</div><div><div class="cd-unit">${c.unit}</div><div class="cd-sub">${esc(c.sub.replace(/^Partenza /, ''))}</div></div>`
       : `<div><div class="cd-unit">${esc(S.trip.name)}</div><div class="cd-sub">Imposta la data di partenza nella scheda Viaggio</div></div>`}</div>
