@@ -440,9 +440,17 @@ function effectChips(eff) {
     .map(([id, v]) => `<span class="chip ${v > 0 ? 'pos' : 'neg'}">${esc(nameOf(id))} ${fmtSigned(v)}</span>`).join('');
 }
 
+const isMoroccoTrip = () => /marocco|morocco/i.test(S.trip?.name || '');
+const effectiveCover = () => {
+  const key = S.trip?.cover || 'deserto';
+  if (key === 'deserto-vero') return 'deserto';
+  if (key === 'deserto' && isMoroccoTrip()) return 'marocco';
+  return key;
+};
+
 function coverHtml() {
   const c = countdown(S.trip?.startDate, S.trip?.startTime);
-  return `<div class="cover">${coverSvg(S.trip.cover)}
+  return `<div class="cover">${coverSvg(effectiveCover())}
     <div class="cover-txt">${c
       ? `<div class="cd-big">${c.big}</div><div><div class="cd-unit">${c.unit}</div><div class="cd-sub">${esc(c.sub.replace(/^Partenza /, ''))}</div></div>`
       : `<div><div class="cd-unit">${esc(S.trip.name)}</div><div class="cd-sub">Imposta la data di partenza nella scheda Viaggio</div></div>`}</div>
@@ -491,7 +499,7 @@ function tabSpese() {
       <div class="stat"><div class="l">Al giorno</div><div class="v">${days ? fmt(Math.round(tot / days)).replace(',00', '') : '—'}</div></div>
       <div class="stat"><div class="l">Il tuo saldo</div><div class="v ${net > 0 ? 'pos' : net < 0 ? 'neg' : ''}">${net ? fmtSigned(net).replace(',00', '') : '0 €'}</div></div>
     </div>
-    <div class="row gap"><button class="btn green" data-a="new-exp">＋ Spesa</button><button class="btn ghost" data-a="new-transfer">⇄ Rimborso</button></div>
+    <div class="row gap"><button class="btn green" data-a="new-exp">＋ Spesa</button><button class="btn red" data-a="new-transfer">⇄ Rimborso</button></div>
     ${list || '<p class="muted center">Nessuna spesa ancora.</p>'}`;
 }
 
@@ -824,7 +832,7 @@ function tabViaggio() {
       </div>
       <p class="small muted">Con la data di partenza compare il conto alla rovescia.</p>
       <div class="lbl">Copertina</div>
-      <div class="covers">${Object.entries(COVERS).map(([k, c]) => `<button class="cover-opt${(S.trip.cover || 'deserto') === k ? ' on' : ''}" data-a="cover" data-k="${k}">${coverSvg(k)}<span>${c.name}</span></button>`).join('')}</div>
+      <div class="covers">${Object.entries(COVERS).map(([k, c]) => `<button class="cover-opt${effectiveCover() === k ? ' on' : ''}" data-a="cover" data-k="${k}">${coverSvg(k)}<span>${c.name}</span></button>`).join('')}</div>
     </div>
     <h2>Partecipanti</h2>
     <div class="card">
@@ -1393,7 +1401,13 @@ async function onClick(ev) {
       S.db.updateTrip(S.tripId, { ins: { [k]: { [me()]: !cur } } });
       break;
     }
-    case 'cover': S.db.updateTrip(S.tripId, { cover: b.dataset.k }); break;
+    case 'cover': {
+      // Nei viaggi in Marocco il vecchio valore "deserto" mostra la nuova copertina;
+      // questo valore distinto permette comunque di scegliere il disegno del deserto.
+      const cover = b.dataset.k === 'deserto' && isMoroccoTrip() ? 'deserto-vero' : b.dataset.k;
+      S.db.updateTrip(S.tripId, { cover });
+      break;
+    }
     case 'conv': S.modal = 'conv'; S.form = {}; S.rateMsg = ''; renderModal(); setTimeout(() => $('[data-cv=mad]')?.focus(), 50); fetchRate(10); break;
     case 'export-csv': download(`${S.trip.name}-spese.csv`, expensesCsv(), 'text/csv'); break;
     default: break;
