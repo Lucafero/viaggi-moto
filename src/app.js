@@ -682,6 +682,8 @@ function tabTappe() {
     </div>
     ${kmPlan ? `<p class="muted small">Tappe previste ancora da fare: ${kmPlan.toLocaleString('it-IT')} km</p>` : ''}
     <div class="row gap"><button class="btn" data-a="new-stage">＋ Tappa</button><button class="btn ghost" data-a="new-stage" data-plan="1">📝 Tappa prevista</button></div>
+    <button class="btn ghost" data-a="export-stages">🧭 Esporta tappe per Muse</button>
+    <p class="muted small center">Crea un file con percorso e tappe, senza spese e senza il codice segreto del viaggio.</p>
     ${list ? `<div class="tl">${list}</div>` : '<p class="muted center">Nessuna tappa ancora.</p>'}
     ${gpxSection()}`;
 }
@@ -1347,6 +1349,7 @@ async function onClick(ev) {
       break;
     }
     case 'export-json': exportBackup(); break;
+    case 'export-stages': exportStages(); break;
     case 'forget':
       local.trips = local.trips.filter((x) => x.id !== S.tripId);
       S.unsub.forEach((x) => x()); S.unsub = []; local.current = null; saveLocal();
@@ -1429,6 +1432,69 @@ async function lookupTrip() {
     S.msg = 'Non riesco a collegarmi. Serve internet per entrare la prima volta.';
   }
   render();
+}
+
+// Esportazione leggera per organizzare il percorso con Muse: sole tappe e
+// metadati GPX. Non contiene spese, partecipanti, link o codice del viaggio.
+function exportStages() {
+  const cleanText = (v) => String(v ?? '').trim();
+  const gpxSummary = (g) => {
+    const pts = gpxCoords(g);
+    const coord = (p) => (p ? { lat: Number(p[0].toFixed(6)), lon: Number(p[1].toFixed(6)) } : null);
+    return {
+      nome: cleanText(g.name),
+      km: Number(g.km) || 0,
+      punti: Number(g.points) || pts.length,
+      waypoint: Number(g.wpts) || 0,
+      alleggerito: !!g.simplified,
+      inizio: coord(pts[0]),
+      fine: coord(pts[pts.length - 1]),
+      limiti: pts.length ? {
+        latMin: Math.min(...pts.map((p) => p[0])),
+        latMax: Math.max(...pts.map((p) => p[0])),
+        lonMin: Math.min(...pts.map((p) => p[1])),
+        lonMax: Math.max(...pts.map((p) => p[1])),
+      } : null,
+    };
+  };
+  const stages = sortedStages();
+  const data = {
+    app: 'viaggi-moto',
+    tipoEsportazione: 'sole-tappe',
+    versione: 1,
+    esportatoIl: new Date().toISOString(),
+    viaggio: {
+      nome: cleanText(S.trip?.name),
+      dataPartenza: S.trip?.startDate || '',
+      oraPartenza: S.trip?.startTime || '',
+    },
+    riepilogo: {
+      numeroTappe: stages.length,
+      kmTappeFatte: stages.filter((s) => s.status !== 'prevista').reduce((sum, s) => sum + stageKm(s), 0),
+      kmTappePreviste: stages.filter((s) => s.status === 'prevista').reduce((sum, s) => sum + stageKm(s), 0),
+    },
+    tappe: stages.map((s, numero) => ({
+      numero,
+      stato: s.status === 'prevista' ? 'prevista' : 'fatta',
+      data: s.date || '',
+      partenza: cleanText(s.from),
+      passandoDa: cleanText(s.via),
+      arrivo: cleanText(s.to),
+      oraPartenza: s.depTime || '',
+      oraArrivo: s.arrTime || '',
+      km: stageKm(s),
+      contakmInizio: Number(s.odoStart) || null,
+      contakmFine: Number(s.odoEnd) || null,
+      doveSiDorme: s.sleep ? sleepLabel(s.sleep).replace(/^\S+\s+/, '') : '',
+      note: cleanText(s.notes),
+      gpx: stageGpx(s.id).map(gpxSummary),
+    })),
+    gpxNonCollegati: S.gpx
+      .filter((g) => !g.stageId || !S.stages.some((s) => s.id === g.stageId))
+      .map(gpxSummary),
+  };
+  const safeName = cleanText(S.trip?.name).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, '-') || 'viaggio';
+  download(`${safeName}-tappe.json`, JSON.stringify(data, null, 2), 'application/json');
 }
 
 function exportBackup() {
