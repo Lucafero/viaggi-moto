@@ -683,7 +683,8 @@ function tabTappe() {
     ${kmPlan ? `<p class="muted small">Tappe previste ancora da fare: ${kmPlan.toLocaleString('it-IT')} km</p>` : ''}
     <div class="row gap"><button class="btn" data-a="new-stage">＋ Tappa</button><button class="btn ghost" data-a="new-stage" data-plan="1">📝 Tappa prevista</button></div>
     <button class="btn ghost" data-a="export-stages">🧭 Esporta tappe per Muse</button>
-    <p class="muted small center">Crea un file con percorso e tappe, senza spese e senza il codice segreto del viaggio.</p>
+    <label class="btn ghost">📥 Importa modifiche tappe<input type="file" id="importStagesFile" accept="application/json,.json" hidden></label>
+    <p class="muted small center">L’esportazione contiene solo percorso e tappe, senza spese e senza il codice segreto. Le modifiche importate vengono mostrate prima di applicarle.</p>
     ${list ? `<div class="tl">${list}</div>` : '<p class="muted center">Nessuna tappa ancora.</p>'}
     ${gpxSection()}`;
 }
@@ -865,7 +866,7 @@ function renderModal() {
   if (!S.modal) { if (el) el.remove(); document.body.classList.remove('lock'); return; }
   if (!el) { el = document.createElement('div'); el.id = 'modal'; document.body.appendChild(el); }
   document.body.classList.add('lock');
-  el.innerHTML = { expense: modalExpense, transfer: modalTransfer, stage: modalStage, saved: modalSaved, deltrip: modalDelTrip, conv: modalConv, share: modalShare, gpxmenu: modalGpxMenu }[S.modal]();
+  el.innerHTML = { expense: modalExpense, transfer: modalTransfer, stage: modalStage, saved: modalSaved, deltrip: modalDelTrip, conv: modalConv, share: modalShare, gpxmenu: modalGpxMenu, importstages: modalImportStages }[S.modal]();
   if (S.modal === 'expense') updatePreview();
 }
 
@@ -1163,6 +1164,7 @@ function onInput(ev) {
     if (ev.type !== 'change' || !t.files?.[0]) return;
     const file = t.files[0]; t.value = '';
     if (t.id === 'restoreFile') restoreBackup(file);
+    if (t.id === 'importStagesFile') importStagesPreview(file);
     if (t.id === 'gpxFile') uploadGpx(file);
     if (t.classList.contains('gpxIn')) uploadGpx(file, t.dataset.stage);
     return;
@@ -1350,6 +1352,7 @@ async function onClick(ev) {
     }
     case 'export-json': exportBackup(); break;
     case 'export-stages': exportStages(); break;
+    case 'apply-import-stages': applyImportStages(); break;
     case 'forget':
       local.trips = local.trips.filter((x) => x.id !== S.tripId);
       S.unsub.forEach((x) => x()); S.unsub = []; local.current = null; saveLocal();
@@ -1432,6 +1435,186 @@ async function lookupTrip() {
     S.msg = 'Non riesco a collegarmi. Serve internet per entrare la prima volta.';
   }
   render();
+}
+
+// Importazione delle modifiche alle tappe preparate da Muse. Il file viene
+// validato per intero e mostrato in anteprima: niente cambia finché l'utente
+// non conferma nella schermata di riepilogo.
+const STAGE_IMPORT_FIELDS = new Set(['stato', 'data', 'partenza', 'passandoDa', 'arrivo', 'oraPartenza', 'oraArrivo', 'km', 'contakmInizio', 'contakmFine', 'doveSiDorme', 'note']);
+const STAGE_TARGET_FIELDS = new Set(['numero', 'data', 'partenza', 'passandoDa', 'arrivo', 'km', 'note']);
+
+function stageImportFail(message) {
+  S.msg = message;
+  S.tab = 'tappe';
+  render();
+}
+
+function normalizeStageImportValues(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Una modifica non contiene i valori della tappa.');
+  const unknown = Object.keys(raw).filter((k) => !STAGE_IMPORT_FIELDS.has(k));
+  if (unknown.length) throw new Error(`Campo non riconosciuto nelle modifiche: ${unknown[0]}.`);
+  const text = (v, label, max) => {
+    if (v === undefined) return undefined;
+    const s = String(v ?? '').trim();
+    if (s.length > max) throw new Error(`${label} è troppo lungo.`);
+    return s;
+  };
+  const date = text(raw.data, 'La data', 10);
+  if (date) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    const d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+    if (!d || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) throw new Error(`Data non valida: ${date}.`);
+  }
+  const time = (v, label) => {
+    const s = text(v, label, 5);
+    if (s && !/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) throw new Error(`${label} non valida: ${s}.`);
+    return s;
+  };
+  const number = (v, label, max) => {
+    if (v === undefined) return undefined;
+    if (v === null || v === '') return '';
+    const n = Number(String(v).replace(',', '.'));
+    if (!Number.isFinite(n) || n < 0 || n > max) throw new Error(`${label} non valido.`);
+    return Math.round(n);
+  };
+  let status;
+  if (raw.stato !== undefined) {
+    status = String(raw.stato).trim().toLowerCase();
+    if (!['prevista', 'fatta'].includes(status)) throw new Error('Lo stato deve essere “prevista” oppure “fatta”.');
+  }
+  let sleep;
+  if (raw.doveSiDorme !== undefined) {
+    const wanted = String(raw.doveSiDorme ?? '').trim().toLowerCase().replace(/^\S+\s+/, '');
+    const found = SLEEP.find(([k, label]) => k === wanted || label.toLowerCase().replace(/^\S+\s+/, '') === wanted || (!wanted && !k));
+    if (!found) throw new Error(`Tipo di pernottamento non riconosciuto: ${raw.doveSiDorme}.`);
+    sleep = found[0];
+  }
+  const out = {
+    status,
+    date,
+    from: text(raw.partenza, 'La partenza', 120),
+    via: text(raw.passandoDa, 'Il passaggio', 200),
+    to: text(raw.arrivo, 'L’arrivo', 120),
+    depTime: time(raw.oraPartenza, 'L’ora di partenza'),
+    arrTime: time(raw.oraArrivo, 'L’ora di arrivo'),
+    km: number(raw.km, 'I chilometri', 10000),
+    odoStart: number(raw.contakmInizio, 'Il contakm iniziale', 9999999),
+    odoEnd: number(raw.contakmFine, 'Il contakm finale', 9999999),
+    sleep,
+    notes: text(raw.note, 'Le note', 2000),
+  };
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
+}
+
+function findStageImportTarget(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Manca l’indicazione della tappa da modificare o eliminare.');
+  const unknown = Object.keys(raw).filter((k) => !STAGE_TARGET_FIELDS.has(k));
+  if (unknown.length) throw new Error(`Campo non riconosciuto per individuare la tappa: ${unknown[0]}.`);
+  const hasRoute = raw.data && raw.partenza && raw.arrivo;
+  if (raw.numero === undefined && !hasRoute) throw new Error('Per individuare una tappa servono il numero oppure data, partenza e arrivo.');
+  const norm = (v) => String(v ?? '').trim().toLocaleLowerCase('it-IT');
+  const matches = sortedStages().map((stage, numero) => ({ stage, numero })).filter(({ stage, numero }) => {
+    if (raw.numero !== undefined && Number(raw.numero) !== numero) return false;
+    if (raw.data !== undefined && norm(raw.data) !== norm(stage.date)) return false;
+    if (raw.partenza !== undefined && norm(raw.partenza) !== norm(stage.from)) return false;
+    if (raw.passandoDa !== undefined && norm(raw.passandoDa) !== norm(stage.via)) return false;
+    if (raw.arrivo !== undefined && norm(raw.arrivo) !== norm(stage.to)) return false;
+    if (raw.km !== undefined && Number(raw.km) !== stageKm(stage)) return false;
+    if (raw.note !== undefined && norm(raw.note) !== norm(stage.notes)) return false;
+    return true;
+  });
+  if (!matches.length) throw new Error('Una tappa indicata nel file non corrisponde più al percorso attuale. Esporta di nuovo le tappe e fai preparare un file aggiornato.');
+  if (matches.length > 1) throw new Error('Una tappa indicata nel file corrisponde a più tappe: servono data, partenza e arrivo più precisi.');
+  return matches[0];
+}
+
+async function importStagesPreview(file) {
+  S.msg = '';
+  try {
+    if (file.size > 1024 * 1024) throw new Error('Il file delle modifiche è troppo grande.');
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { throw new Error('Questo file non è un JSON valido.'); }
+    if (!data || data.app !== 'viaggi-moto' || data.tipoImportazione !== 'modifiche-tappe' || data.versione !== 1 || !Array.isArray(data.modifiche)) {
+      throw new Error('Questo non è un file di modifiche tappe preparato per questa app.');
+    }
+    if (!data.modifiche.length || data.modifiche.length > 100) throw new Error('Il file deve contenere da 1 a 100 modifiche.');
+    const usedTargets = new Set();
+    const ops = data.modifiche.map((raw, index) => {
+      const type = String(raw?.operazione || '').trim().toLowerCase();
+      if (!['aggiungi', 'modifica', 'elimina'].includes(type)) throw new Error(`Operazione ${index + 1} non riconosciuta.`);
+      if (type === 'aggiungi') {
+        const values = normalizeStageImportValues(raw.valori);
+        if (!values.date || !values.from || !values.to) throw new Error(`La nuova tappa ${index + 1} deve avere data, partenza e arrivo.`);
+        const item = { status: 'prevista', sleep: '', notes: '', ...values };
+        return { type, item, changes: stageFields(item).filter(([, v]) => v) };
+      }
+      const { stage: old, numero } = findStageImportTarget(raw.tappa);
+      if (usedTargets.has(old.id)) throw new Error(`La tappa ${numero} compare più volte nel file.`);
+      usedTargets.add(old.id);
+      if (type === 'elimina') return { type, old, numero, gpxCount: stageGpx(old.id).length, changes: stageFields(old).filter(([, v]) => v) };
+      const values = normalizeStageImportValues(raw.valori);
+      const item = { ...old, ...values };
+      if (!item.date || !item.from || !item.to) throw new Error(`La tappa ${numero} deve mantenere data, partenza e arrivo.`);
+      const changes = diffFields(stageFields(old), stageFields(item));
+      if (!changes.length) throw new Error(`La modifica della tappa ${numero} non cambia nessun campo.`);
+      return { type, old, numero, item, changes };
+    });
+    S.form = { descrizione: String(data.descrizione || '').trim().slice(0, 500), ops };
+    S.modal = 'importstages';
+    renderModal();
+  } catch (e) {
+    stageImportFail(e.message || 'Non riesco a leggere il file delle modifiche.');
+  }
+}
+
+function modalImportStages() {
+  const ops = S.form?.ops || [];
+  const title = (op) => op.type === 'aggiungi'
+    ? `➕ Aggiungi: ${esc(op.item.from)} → ${esc(op.item.to)}`
+    : op.type === 'elimina'
+      ? `🗑️ Elimina tappa ${op.numero}: ${esc(op.old.from || '?')} → ${esc(op.old.to || '?')}`
+      : `✏️ Modifica tappa ${op.numero}: ${esc(op.old.from || '?')} → ${esc(op.old.to || '?')}`;
+  const rows = ops.map((op) => `<div class="card hist"><b>${title(op)}</b>
+    ${op.type === 'modifica'
+      ? op.changes.map((c) => `<div class="small">${esc(c.f)}: <span class="muted"><s>${esc(c.from || '—')}</s></span> → <b>${esc(c.to || '—')}</b></div>`).join('')
+      : op.changes.map(([f, v]) => `<div class="small">${esc(f)}: <b>${esc(v)}</b></div>`).join('')}
+    ${op.type === 'elimina' && op.gpxCount ? `<p class="small muted">I ${op.gpxCount} file GPX collegati non verranno eliminati: resteranno tra gli altri file GPX.</p>` : ''}
+  </div>`).join('');
+  return `<div class="sheet">
+    <header class="top"><button class="back" data-a="close">✕</button><h1>Modifiche tappe</h1></header>
+    <main class="pad">
+      <p><b>Controlla bene:</b> finora non è stato cambiato niente.</p>
+      ${S.form?.descrizione ? `<p class="muted">${esc(S.form.descrizione)}</p>` : ''}
+      ${rows}
+      <button class="btn" data-a="apply-import-stages">✅ Applica ${ops.length === 1 ? 'la modifica' : `le ${ops.length} modifiche`}</button>
+      <button class="btn ghost" data-a="close">Annulla</button>
+      <p class="muted small">Dopo la conferma, le modifiche verranno sincronizzate anche con gli altri partecipanti.</p>
+    </main></div>`;
+}
+
+function applyImportStages() {
+  const ops = S.form?.ops || [];
+  if (!ops.length) return;
+  S.modal = null;
+  S.form = null;
+  ops.forEach((op) => {
+    if (op.type === 'elimina') {
+      S.db.deleteItem(S.tripId, 'stages', op.old.id);
+      return;
+    }
+    const now = Date.now();
+    const item = op.type === 'aggiungi'
+      ? { ...op.item, id: rid(16), createdAt: now, createdBy: myName(), createdById: me(), updatedAt: now, updatedBy: myName(), updatedById: me() }
+      : { ...op.item, updatedAt: now, updatedBy: myName(), updatedById: me() };
+    const toSave = op.type === 'modifica' ? withHistory(op.old, item, stageFields) : item;
+    if (toSave) S.db.saveItem(S.tripId, 'stages', toSave);
+  });
+  S.form = {
+    title: '✅ Modifiche tappe applicate',
+    msg: `🧭 ${myName()} ha aggiornato il percorso (${ops.length === 1 ? '1 modifica' : `${ops.length} modifiche`})\n👉 ${tripLink()}`,
+  };
+  S.modal = 'share';
+  renderModal();
 }
 
 // Esportazione leggera per organizzare il percorso con Muse: sole tappe e
