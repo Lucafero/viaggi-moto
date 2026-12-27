@@ -683,7 +683,7 @@ function tabTappe() {
     ${kmPlan ? `<p class="muted small">Tappe previste ancora da fare: ${kmPlan.toLocaleString('it-IT')} km</p>` : ''}
     <div class="row gap"><button class="btn" data-a="new-stage">＋ Tappa</button><button class="btn ghost" data-a="new-stage" data-plan="1">📝 Tappa prevista</button></div>
     <button class="btn ghost" data-a="export-stages">🧭 Esporta tappe per Muse</button>
-    <label class="btn ghost">📥 Importa modifiche tappe<input type="file" id="importStagesFile" accept="application/json,.json" hidden></label>
+    <button class="btn ghost" data-a="import-stages">📥 Importa modifiche tappe</button>
     <p class="muted small center">L’esportazione contiene solo percorso e tappe, senza spese e senza il codice segreto. Le modifiche importate vengono mostrate prima di applicarle.</p>
     ${list ? `<div class="tl">${list}</div>` : '<p class="muted center">Nessuna tappa ancora.</p>'}
     ${gpxSection()}`;
@@ -866,7 +866,7 @@ function renderModal() {
   if (!S.modal) { if (el) el.remove(); document.body.classList.remove('lock'); return; }
   if (!el) { el = document.createElement('div'); el.id = 'modal'; document.body.appendChild(el); }
   document.body.classList.add('lock');
-  el.innerHTML = { expense: modalExpense, transfer: modalTransfer, stage: modalStage, saved: modalSaved, deltrip: modalDelTrip, conv: modalConv, share: modalShare, gpxmenu: modalGpxMenu, importstages: modalImportStages }[S.modal]();
+  el.innerHTML = { expense: modalExpense, transfer: modalTransfer, stage: modalStage, saved: modalSaved, deltrip: modalDelTrip, conv: modalConv, share: modalShare, gpxmenu: modalGpxMenu, importstages: modalImportStages, importerror: modalImportError }[S.modal]();
   if (S.modal === 'expense') updatePreview();
 }
 
@@ -1352,6 +1352,7 @@ async function onClick(ev) {
     }
     case 'export-json': exportBackup(); break;
     case 'export-stages': exportStages(); break;
+    case 'import-stages': chooseStageImportFile(); break;
     case 'apply-import-stages': applyImportStages(); break;
     case 'forget':
       local.trips = local.trips.filter((x) => x.id !== S.tripId);
@@ -1444,9 +1445,38 @@ const STAGE_IMPORT_FIELDS = new Set(['stato', 'data', 'partenza', 'passandoDa', 
 const STAGE_TARGET_FIELDS = new Set(['numero', 'data', 'partenza', 'passandoDa', 'arrivo', 'km', 'note']);
 
 function stageImportFail(message) {
-  S.msg = message;
+  S.msg = '';
   S.tab = 'tappe';
+  S.form = { message };
+  S.modal = 'importerror';
   render();
+  renderModal();
+}
+
+function modalImportError() {
+  return `<div class="sheet small-sheet"><main class="pad">
+    <h2>⚠️ Importazione non riuscita</h2>
+    <div class="card small">${esc(S.form?.message || 'Non riesco a leggere il file delle modifiche.')}</div>
+    <p class="muted small">Non è stato cambiato niente.</p>
+    <button class="btn ghost" data-a="close">OK</button>
+  </main></div>`;
+}
+
+// Il selettore viene creato fuori dalla pagina delle tappe: così un
+// aggiornamento in tempo reale mentre Android mostra i file non può
+// sostituire l'input e far perdere la selezione.
+function chooseStageImportFile() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json,application/json,text/json';
+  input.style.display = 'none';
+  input.addEventListener('change', () => {
+    const file = input.files?.[0];
+    input.remove();
+    if (file) importStagesPreview(file);
+  }, { once: true });
+  document.body.appendChild(input);
+  input.click();
 }
 
 function normalizeStageImportValues(raw) {
