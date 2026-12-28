@@ -683,8 +683,8 @@ function tabTappe() {
     ${kmPlan ? `<p class="muted small">Tappe previste ancora da fare: ${kmPlan.toLocaleString('it-IT')} km</p>` : ''}
     <div class="row gap"><button class="btn" data-a="new-stage">＋ Tappa</button><button class="btn ghost" data-a="new-stage" data-plan="1">📝 Tappa prevista</button></div>
     <button class="btn ghost" data-a="export-stages">🧭 Esporta tappe per Muse</button>
-    <button class="btn ghost" data-a="import-stages">📥 Importa modifiche tappe</button>
-    <p class="muted small center">L’esportazione contiene solo percorso e tappe, senza spese e senza il codice segreto. Le modifiche importate vengono mostrate prima di applicarle.</p>
+    <button class="btn ghost" data-a="import-stages">📥 Importa modifiche tappe e GPX</button>
+    <p class="muted small center">L’esportazione contiene solo percorso e tappe, senza spese e senza il codice segreto. Modifiche e GPX importati vengono mostrati prima di applicarli.</p>
     ${list ? `<div class="tl">${list}</div>` : '<p class="muted center">Nessuna tappa ancora.</p>'}
     ${gpxSection()}`;
 }
@@ -1558,13 +1558,38 @@ function findStageImportTarget(raw) {
   return matches[0];
 }
 
+function normalizeStageImportGpx(raw, numero) {
+  if (raw === undefined) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`I GPX della tappa ${numero} non sono validi.`);
+  if (String(raw.azione || '').trim().toLowerCase() !== 'sostituisci') throw new Error(`Per i GPX della tappa ${numero} è supportata solo la sostituzione.`);
+  if (!Array.isArray(raw.file) || !raw.file.length || raw.file.length > 3) throw new Error(`La tappa ${numero} deve contenere da 1 a 3 file GPX.`);
+  const files = raw.file.map((entry, index) => {
+    const name = String(entry?.nome || '').trim().replace(/\.gpx$/i, '');
+    const text = String(entry?.testo || '');
+    if (!name || name.length > 120) throw new Error(`Nome GPX non valido nella tappa ${numero}.`);
+    if (!text || text.length > 900000) throw new Error(`Il GPX “${name}” è vuoto o troppo grande.`);
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (!/<gpx[\s>]/i.test(text) || doc.querySelector('parsererror')) throw new Error(`Il file “${name}” non è un GPX valido.`);
+    const pts = [...doc.querySelectorAll('trkpt, rtept')]
+      .map((n) => [parseFloat(n.getAttribute('lat')), parseFloat(n.getAttribute('lon'))])
+      .filter((p) => p.every(Number.isFinite) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
+    if (pts.length < 2) throw new Error(`Il GPX “${name}” non contiene una traccia valida.`);
+    let km = 0;
+    for (let i = 1; i < pts.length; i++) km += hav(pts[i - 1], pts[i]);
+    return { name, text, km: Math.round(km), points: pts.length, wpts: doc.querySelectorAll('wpt').length, simplified: false, order: index };
+  });
+  return { files };
+}
+
 async function importStagesPreview(file) {
   S.msg = '';
   try {
-    if (file.size > 1024 * 1024) throw new Error('Il file delle modifiche è troppo grande.');
+    if (file.size > 8 * 1024 * 1024) throw new Error('Il file delle modifiche è troppo grande.');
     let data;
     try { data = JSON.parse(await file.text()); } catch { throw new Error('Questo file non è un JSON valido.'); }
-    if (!data || data.app !== 'viaggi-moto' || data.tipoImportazione !== 'modifiche-tappe' || data.versione !== 1 || !Array.isArray(data.modifiche)) {
+    const validV1 = data?.tipoImportazione === 'modifiche-tappe' && data?.versione === 1;
+    const validV2 = data?.tipoImportazione === 'modifiche-tappe-e-gpx' && data?.versione === 2;
+    if (!data || data.app !== 'viaggi-moto' || (!validV1 && !validV2) || !Array.isArray(data.modifiche)) {
       throw new Error('Questo non è un file di modifiche tappe preparato per questa app.');
     }
     if (!data.modifiche.length || data.modifiche.length > 100) throw new Error('Il file deve contenere da 1 a 100 modifiche.');
@@ -1576,20 +1601,26 @@ async function importStagesPreview(file) {
         const values = normalizeStageImportValues(raw.valori);
         if (!values.date || !values.from || !values.to) throw new Error(`La nuova tappa ${index + 1} deve avere data, partenza e arrivo.`);
         const item = { status: 'prevista', sleep: '', notes: '', ...values };
-        return { type, item, changes: stageFields(item).filter(([, v]) => v) };
+        return { type, item, gpx: normalizeStageImportGpx(raw.gpx, index + 1), oldGpxCount: 0, changes: stageFields(item).filter(([, v]) => v) };
       }
       const { stage: old, numero } = findStageImportTarget(raw.tappa);
       if (usedTargets.has(old.id)) throw new Error(`La tappa ${numero} compare più volte nel file.`);
       usedTargets.add(old.id);
-      if (type === 'elimina') return { type, old, numero, gpxCount: stageGpx(old.id).length, changes: stageFields(old).filter(([, v]) => v) };
-      const values = normalizeStageImportValues(raw.valori);
+      if (type === 'elimina') {
+        if (raw.gpx !== undefined) throw new Error(`La tappa ${numero} da eliminare non può contenere nuovi GPX.`);
+        return { type, old, numero, gpxCount: stageGpx(old.id).length, changes: stageFields(old).filter(([, v]) => v) };
+      }
+      const values = normalizeStageImportValues(raw.valori || {});
       const item = { ...old, ...values };
       if (!item.date || !item.from || !item.to) throw new Error(`La tappa ${numero} deve mantenere data, partenza e arrivo.`);
       const changes = diffFields(stageFields(old), stageFields(item));
-      if (!changes.length) throw new Error(`La modifica della tappa ${numero} non cambia nessun campo.`);
-      return { type, old, numero, item, changes };
+      const gpx = normalizeStageImportGpx(raw.gpx, numero);
+      if (!changes.length && !gpx) throw new Error(`La modifica della tappa ${numero} non cambia nessun campo e non contiene GPX.`);
+      return { type, old, numero, item, changes, gpx, oldGpxCount: stageGpx(old.id).length };
     });
-    S.form = { descrizione: String(data.descrizione || '').trim().slice(0, 500), ops };
+    const gpxTotal = ops.reduce((sum, op) => sum + (op.gpx?.files.length || 0), 0);
+    if (gpxTotal > 30) throw new Error('Il file contiene troppi GPX.');
+    S.form = { descrizione: String(data.descrizione || '').trim().slice(0, 500), ops, gpxTotal };
     S.modal = 'importstages';
     renderModal();
   } catch (e) {
@@ -1608,6 +1639,7 @@ function modalImportStages() {
     ${op.type === 'modifica'
       ? op.changes.map((c) => `<div class="small">${esc(c.f)}: <span class="muted"><s>${esc(c.from || '—')}</s></span> → <b>${esc(c.to || '—')}</b></div>`).join('')
       : op.changes.map(([f, v]) => `<div class="small">${esc(f)}: <b>${esc(v)}</b></div>`).join('')}
+    ${op.gpx ? `<div class="small">🗺️ GPX: sostituisci ${op.oldGpxCount || 0} file esistenti con ${op.gpx.files.map((g) => `<b>${esc(g.name)}</b> (${g.km} km)`).join(', ')}</div>` : ''}
     ${op.type === 'elimina' && op.gpxCount ? `<p class="small muted">I ${op.gpxCount} file GPX collegati non verranno eliminati: resteranno tra gli altri file GPX.</p>` : ''}
   </div>`).join('');
   return `<div class="sheet">
@@ -1624,6 +1656,7 @@ function modalImportStages() {
 
 function applyImportStages() {
   const ops = S.form?.ops || [];
+  const gpxTotal = S.form?.gpxTotal || 0;
   if (!ops.length) return;
   S.modal = null;
   S.form = null;
@@ -1638,10 +1671,17 @@ function applyImportStages() {
       : { ...op.item, updatedAt: now, updatedBy: myName(), updatedById: me() };
     const toSave = op.type === 'modifica' ? withHistory(op.old, item, stageFields) : item;
     if (toSave) S.db.saveItem(S.tripId, 'stages', toSave);
+    if (op.gpx) {
+      stageGpx(item.id).forEach((g) => S.db.deleteItem(S.tripId, 'gpx', g.id));
+      op.gpx.files.forEach((g, index) => S.db.saveItem(S.tripId, 'gpx', {
+        id: rid(16), name: g.name, text: g.text, km: g.km, points: g.points, wpts: g.wpts, simplified: g.simplified,
+        uploadedBy: myName(), uploadedById: me(), createdAt: now + index, stageId: item.id,
+      }));
+    }
   });
   S.form = {
     title: '✅ Modifiche tappe applicate',
-    msg: `🧭 ${myName()} ha aggiornato il percorso (${ops.length === 1 ? '1 modifica' : `${ops.length} modifiche`})\n👉 ${tripLink()}`,
+    msg: `🧭 ${myName()} ha aggiornato il percorso (${ops.length === 1 ? '1 modifica' : `${ops.length} modifiche`}${gpxTotal ? `, ${gpxTotal} GPX` : ''})\n👉 ${tripLink()}`,
   };
   S.modal = 'share';
   renderModal();
