@@ -12,4 +12,7 @@ test('la barra inferiore compensa lo zoom visuale', () => {
   assert.match(html, /transform-origin:bottom left/);
   assert.match(html, /vv\.addEventListener\('resize'/);
   assert.match(html, /vv\.addEventListener\('scroll'/);
+  assert.match(html, /grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/);
+  assert.match(html, /--nav-width/);
+  assert.match(html, /overflow-x:clip/);
 });

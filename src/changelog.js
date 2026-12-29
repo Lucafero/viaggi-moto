@@ -13,13 +13,13 @@
 // ricompare; senza build, gli aggiornamenti non arrivano sui telefoni.
 export const CHANGELOG = [
   {
-    id: '2026-12-29.3',
+    id: '2026-12-29.4',
     dateLabel: '29 dicembre 2026',
     items: [
       {
         icon: '📌',
         title: 'Barra inferiore sempre visibile',
-        text: 'Saldi, Spese, Tappe e le altre icone in basso restano ancorate allo schermo anche quando ingrandisci la pagina con due dita.',
+        text: 'Saldi, Spese, Tappe, Bacheca e Viaggio restano tutte e cinque visibili in basso, anche nella schermata Tappe e quando ingrandisci la pagina con due dita.',
       },
     ],
   },
