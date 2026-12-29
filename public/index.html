@@ -154,7 +154,7 @@ input.conv{font-size:26px;font-weight:700;padding:14px}
 .av{display:inline-grid;place-items:center;border-radius:50%;font-weight:800;color:#1c1713;flex:none;line-height:1}
 .exp-amt{text-align:right;font-weight:800;white-space:nowrap}.exp-amt small{display:block;font-weight:600;color:var(--muted);font-size:12px}
 .exp-amt small.pos{color:var(--pos)}.exp-amt small.neg{color:var(--neg)}
-.nav{left:10px;right:10px;bottom:calc(10px + var(--safe-b));border-radius:22px;border:1px solid var(--line);padding:7px 4px;box-shadow:0 8px 24px rgba(0,0,0,.25);background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(10px)}
+.nav{left:10px;right:10px;bottom:calc(10px + var(--safe-b));transform:translate(var(--nav-x,0px),var(--nav-y,0px)) scale(var(--nav-scale,1));transform-origin:bottom left;will-change:transform;border-radius:22px;border:1px solid var(--line);padding:7px 4px;box-shadow:0 8px 24px rgba(0,0,0,.25);background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(10px)}
 .nav button{font-size:11px;gap:3px}
 .nav .nic{position:relative;display:grid;place-items:center;width:46px;height:32px;border-radius:12px;opacity:1!important;font-size:inherit!important}
 .nav button.on .nic{background:var(--acc);color:#fff}
@@ -248,6 +248,30 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 <body>
 <div id="app"></div>
 <button id="update">🔄 Nuova versione disponibile · tocca per aggiornare</button>
+<script>
+// La barra inferiore deve restare ancorata alla parte visibile dello schermo
+// anche durante lo zoom con due dita: gli elementi fixed seguono la pagina
+// ingrandita, quindi compensiamo posizione e scala con visualViewport.
+(function () {
+  var vv = window.visualViewport;
+  if (!vv) return;
+  var raf = 0;
+  function updateNav() {
+    raf = 0;
+    var scale = vv.scale || 1;
+    var root = document.documentElement.style;
+    root.setProperty('--nav-x', vv.offsetLeft + 'px');
+    root.setProperty('--nav-y', (vv.offsetTop + vv.height - window.innerHeight) + 'px');
+    root.setProperty('--nav-scale', String(1 / scale));
+  }
+  function queue() { if (!raf) raf = requestAnimationFrame(updateNav); }
+  vv.addEventListener('resize', queue);
+  vv.addEventListener('scroll', queue);
+  window.addEventListener('resize', queue);
+  window.addEventListener('orientationchange', queue);
+  updateNav();
+})();
+</script>
 <script>window.APP_VERSION = '__VERSION__';</script>
 <script type="module" src="app.js?v=__VERSION__"></script>
 <script>
