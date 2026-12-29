@@ -21,12 +21,12 @@
 @font-face{font-family:Inter;font-style:normal;font-weight:800;font-display:swap;src:url(fonts/inter-latin-800-normal.woff2) format('woff2')}
 @font-face{font-family:Inter;font-style:normal;font-weight:900;font-display:swap;src:url(fonts/inter-latin-900-normal.woff2) format('woff2')}
 :root{
-  --bg:#f6efe4;--card:#fffaf2;--ink:#2b2118;--muted:#8a7a68;--line:#e7dccb;
+  --bg:#f6efe4;--card:#fffaf2;--ink:#2b2118;--muted:#6f5f4d;--line:#e7dccb;
   --acc:#c4572e;--acc-ink:#fff;--pos:#2f7d4f;--neg:#b3392b;--soft:#efe3d0;
   --r:14px;--safe-b:env(safe-area-inset-bottom);
 }
 @media (prefers-color-scheme:dark){:root{
-  --bg:#1c1713;--card:#28211b;--ink:#f3ebe0;--muted:#a8998a;--line:#3a3028;
+  --bg:#1c1713;--card:#28211b;--ink:#f3ebe0;--muted:#c2b3a2;--line:#3a3028;
   --acc:#e0703f;--pos:#6cc38f;--neg:#ff8a7a;--soft:#342a22;}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
@@ -211,6 +211,27 @@ input.conv{font-size:26px;font-weight:700;padding:14px}
 .cover-opt.on{border-color:var(--acc)}
 .cover-opt>span{position:absolute;left:0;right:0;bottom:0;font-size:10px;font-weight:700;color:#fff;background:rgba(0,0,0,.35);text-align:center;padding:2px 0}
 #update{position:fixed;left:12px;right:12px;bottom:calc(80px + var(--safe-b));z-index:30;background:var(--ink);color:var(--bg);padding:12px 14px;border-radius:12px;display:none;text-align:center;font-weight:600}
+
+button,a,input,select,textarea,label.chip-b{-webkit-tap-highlight-color:transparent}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,label.chip-b:focus-within{outline:3px solid var(--acc);outline-offset:2px}
+.exp-tools{padding-bottom:6px}.exp-tools label{margin-top:0}.filter-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.filter-grid label{margin-top:10px}.filter-grid select{width:100%}
+.filter-summary{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1.5px solid var(--acc);border-radius:14px;padding:10px 12px;margin:12px 0;font-size:14px}.filter-summary .pill{flex:none}
+.trash-open{margin-top:12px}.trash-item .row.gap{margin-top:12px}.trash-item .btn{flex:1;margin-top:8px}.trash-permanent{background:#7a2d1d}
+#toast{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:25;display:flex;align-items:center;gap:10px;background:#2b2118;color:#fff;border-radius:16px;padding:10px 12px;box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:14px;font-weight:600}
+#toast span{flex:1}#toast button{min-height:44px;min-width:44px;border:0;border-radius:999px;padding:10px 14px;background:#f4c25b;color:#2b2118;font-weight:800}#toast button:last-child{background:transparent;color:#fff;padding:10px}
+
+/* Tocchi secondari importanti: almeno 44 px, anche al sole e con guanti leggeri. */
+.back,.hbtn{min-width:44px;min-height:44px;display:inline-grid;place-items:center}
+.save{min-height:44px;padding:10px 18px}
+.pill{min-height:44px;padding:10px 14px;display:inline-flex;align-items:center;justify-content:center}
+.chip-b{min-height:44px;padding:10px 14px;font-size:14px;display:inline-flex;align-items:center;justify-content:center}
+.link{min-height:44px;display:inline-flex;align-items:center}
+.seg button{min-height:44px;min-width:44px}
+.nav button{min-height:52px}
+.leaflet-control-zoom a{width:44px!important;height:44px!important;line-height:44px!important}
+.dot.error{background:var(--neg)}
+#update{z-index:15;min-height:54px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
@@ -233,9 +254,15 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
         if (w.state === 'installed' && navigator.serviceWorker.controller) show(w);
       });
     });
-    setInterval(function () { reg.update(); }, 30 * 60 * 1000);
+    function check() {
+      if (document.visibilityState !== 'visible') return;
+      reg.update().catch(function () { /* riproverà al prossimo controllo */ });
+    }
+    setInterval(check, 30 * 60 * 1000);
     // Controlla gli aggiornamenti anche ogni volta che si torna sull'app.
-    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') reg.update(); });
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    window.addEventListener('pageshow', check);
   });
   var reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', function () {

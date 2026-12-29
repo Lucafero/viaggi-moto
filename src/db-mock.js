@@ -10,7 +10,7 @@ const deepMerge = (t, p) => { for (const [k, v] of Object.entries(p)) { if (v &&
 
 export const db = {
   async init() { return { uid: 'mock' }; },
-  onSync(cb) { cb(0); },
+  onSync(cb) { cb(0, ''); },
   async createTrip(id, t) { data.trips[id] = { ...t, _c: {} }; save(); emit(); },
   async getTrip(id) { const t = data.trips[id]; if (!t) return null; const { _c, ...r } = t; return r; },
   watchTrip(id, cb) {
@@ -35,4 +35,16 @@ export const db = {
     (c[name] = c[name] || {})[id] = { ...((c[name] || {})[id] || {}), ...d }; save(); emit();
   },
   deleteItem(tripId, name, id) { delete data.trips[tripId]._c[name][id]; save(); emit(); },
+  batch(tripId, ops) {
+    const c = data.trips[tripId]._c;
+    ops.forEach((op) => {
+      c[op.collection] = c[op.collection] || {};
+      if (op.type === 'delete') delete c[op.collection][op.id];
+      else {
+        const { id, _pending, ...d } = op.item || {};
+        c[op.collection][op.id] = op.merge ? { ...(c[op.collection][op.id] || {}), ...d } : d;
+      }
+    });
+    save(); emit();
+  },
 };
