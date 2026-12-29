@@ -7,6 +7,9 @@ import {
   TRASH_COLLECTION, makeTrashRecord, groupTrash, restorePlan,
   filterExpenses, duplicateExpenseData, syncLabel,
 } from './features.js';
+import {
+  CHANGELOG, LATEST_CHANGELOG_ID, decideChangelog, isSafeToShowChangelog,
+} from './changelog.js';
 
 // ---------- utilità ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -101,6 +104,7 @@ const S = {
   tripId: null, trip: null, expenses: [], stages: [], posts: [], gpx: [], trash: [], presence: [], presenceDone: false, unsub: [], postDraft: '', hl: {}, counts: {}, homeData: {}, homeUnsub: [], balFrom: undefined, justUpdated: false,
   expFilters: { q: '', category: '', payer: '', participant: '', month: '' }, toast: null, toastTimer: null, savingAction: '',
   pending: 0, syncError: '', online: navigator.onLine, modal: null, form: null, joinCode: '', joinTrip: null, msg: '',
+  changelogPending: false, changelogEntries: [], changelogTruncated: false,
 };
 
 const me = () => local.trips.find((t) => t.id === S.tripId)?.me;
@@ -121,6 +125,12 @@ export async function start(db) {
   document.addEventListener('click', onClick);
   document.addEventListener('input', onInput);
   document.addEventListener('change', onInput);
+  // Finita una modifica (campo lasciato), la schermata Novità dell'app in
+  // attesa può comparire: piccola pausa per lasciar aprire eventuali modali.
+  document.addEventListener('focusout', () => setTimeout(maybeShowChangelog, 350));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && S.modal === 'changelog') closeChangelog();
+  });
   // Quando si torna all'app dopo averla lasciata in sottofondo, aggiorna "visto alle…".
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { S.presenceDone = false; markPresence(); } });
 
@@ -131,8 +141,25 @@ export async function start(db) {
     $('#app').innerHTML = `<div class="center"><p><b>Serve internet al primo avvio.</b></p><p class="muted">Collegati e riapri l'app. Dopo funzionerà anche senza rete.</p><button class="btn" data-a="reload">Riprova</button></div>`;
     return;
   }
-  if (local.lastVersion && local.lastVersion !== window.APP_VERSION) S.justUpdated = true;
-  local.lastVersion = window.APP_VERSION; saveLocal();
+  const hadVersion = !!local.lastVersion;
+  if (hadVersion && local.lastVersion !== window.APP_VERSION) S.justUpdated = true;
+  local.lastVersion = window.APP_VERSION;
+  // Novità dell'aggiornamento dell'app (elenco versioni, da non confondere
+  // con i contatori delle attività degli altri partecipanti): confronto con
+  // la voce già vista su questo telefono. Prima installazione/nuovo
+  // partecipante: segnata vista senza mostrare niente. App già usata ma
+  // schermata mai esistita: si mostra solo l'ultima voce.
+  const changelogDecision = decideChangelog({
+    seen: local.changelogSeen,
+    hasExistingInstall: hadVersion || local.trips.length > 0,
+  });
+  if (changelogDecision.action === 'mark-seen') local.changelogSeen = changelogDecision.latest;
+  if (changelogDecision.action === 'show') {
+    S.changelogPending = true;
+    S.changelogEntries = changelogDecision.entries;
+    S.changelogTruncated = changelogDecision.truncated;
+  }
+  saveLocal();
   const t = new URLSearchParams(location.search).get('t');
   if (t) history.replaceState(null, '', location.pathname);
   if (t && !local.trips.find((x) => x.id === t)) {
@@ -344,6 +371,7 @@ function render() {
   initCoverAnimations(app);
   renderSync();
   renderToast();
+  maybeShowChangelog();
   if (activeSearch) {
     const input = $('[data-filter="q"]');
     if (input) {
@@ -366,7 +394,7 @@ function showToast(text, groupId = '') {
   clearTimeout(S.toastTimer);
   S.toast = { text, groupId };
   renderToast();
-  S.toastTimer = setTimeout(() => { S.toast = null; renderToast(); }, 10000);
+  S.toastTimer = setTimeout(() => { S.toast = null; renderToast(); maybeShowChangelog(); }, 10000);
 }
 function renderToast() {
   let el = $('#toast');
@@ -508,6 +536,7 @@ function viewHome() {
         <label class="btn ghost">♻️ Ripristina da un backup<input type="file" id="restoreFile" hidden></label>
       </div>
       ${S.msg ? `<p class="err">${esc(S.msg)}</p>` : ''}
+      <button class="btn ghost" data-a="open-changelog">✨ Novità dell'aggiornamento dell'app (elenco versioni)</button>
     </main>`;
 }
 
@@ -825,6 +854,7 @@ function closeMapFull(fromHistory) {
   if (fullMap) { fullMap.remove(); fullMap = null; }
   box.remove();
   if (!S.modal) document.body.classList.remove('lock');
+  setTimeout(maybeShowChangelog, 0);
   if (!fromHistory && history.state?.mapfull) history.back();
 }
 window.addEventListener('popstate', () => closeMapFull(true));
@@ -1034,6 +1064,8 @@ function tabViaggio() {
     <div class="card stack">
       <button class="btn ghost" data-a="open-trash">🗑️ Cestino condiviso (${trashCount()})</button>
       <p class="small muted">Spese, tappe, GPX e messaggi eliminati restano qui finché qualcuno non li ripristina o li elimina definitivamente. Nessuna cancellazione automatica.</p>
+      <button class="btn ghost" data-a="open-changelog">✨ Novità dell'aggiornamento dell'app (elenco versioni)</button>
+      <p class="small muted">È l'elenco delle modifiche fatte all'app. È diverso dai numeri sulle schede: quelli indicano le attività aggiunte o modificate dagli altri partecipanti.</p>
       <button class="btn ghost" data-a="export-json">💾 Esporta backup completo</button>
       <button class="btn ghost" data-a="export-csv">📊 Esporta spese (per Excel)</button>
     </div>
@@ -1047,13 +1079,66 @@ function tabViaggio() {
     ${isOwner() ? `<button class="btn wa" data-a="wa-update">${WA_ICON} Avvisa il gruppo che c'è una nuova versione</button>` : ''}`;
 }
 
+// ---------- Novità dell'aggiornamento dell'app ----------
+// Schermata dell'elenco versioni: compare una sola volta alla prima
+// occasione sicura dopo un aggiornamento e si può rileggere da
+// Viaggio → Dati. Non tocca i contatori delle attività dei partecipanti.
+function maybeShowChangelog() {
+  if (!S.changelogPending || S.modal === 'changelog') return;
+  const active = document.activeElement;
+  const editing = !!active?.matches?.('input, textarea, select, [contenteditable="true"]') || !!S.postDraft;
+  const safe = isSafeToShowChangelog({
+    modal: S.modal,
+    view: S.view,
+    editing,
+    importing: S.modal === 'importstages' || S.modal === 'importerror',
+    saving: !!S.savingAction,
+    mapFullOpen: !!$('#mapfull'),
+    toastOpen: !!S.toast,
+  });
+  if (!safe) return; // resta in attesa: riproveremo alla prima occasione sicura
+  S.modal = 'changelog';
+  renderModal();
+  setTimeout(() => $('#changelog-title')?.focus({ preventScroll: true }), 60);
+}
+
+function modalChangelog() {
+  const entries = S.changelogEntries.length ? S.changelogEntries : CHANGELOG;
+  return `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="changelog-title">
+    <header class="top"><button class="back" data-a="close-changelog" aria-label="Chiudi le novità dell'aggiornamento dell'app">✕</button><h1 id="changelog-title" tabindex="-1">✨ Novità dell'aggiornamento dell'app</h1></header>
+    <main class="pad">
+      <p class="muted">Queste sono le modifiche fatte all'app. Non sono le spese o le tappe aggiunte dagli altri: quelle le vedi dai numeri sulle schede in basso.</p>
+      ${entries.map((entry) => `
+        <h2>${esc(entry.dateLabel)}</h2>
+        <div class="card changelog-card">
+          ${entry.items.map((item) => `<div class="changelog-item"><div class="changelog-ico" aria-hidden="true">${esc(item.icon)}</div><div><b>${esc(item.title)}</b><p>${esc(item.text)}</p></div></div>`).join('')}
+        </div>`).join('')}
+      ${S.changelogTruncated ? '<p class="muted small">Ci sono anche modifiche più vecchie: le trovi tutte rileggendo questo elenco da Viaggio → Dati.</p>' : ''}
+      <p class="muted small">Puoi rileggere questo elenco quando vuoi da <b>Viaggio → Dati → Novità dell'aggiornamento dell'app</b>.</p>
+      <button class="btn changelog-close" data-a="close-changelog">Ho capito, chiudi</button>
+    </main></div>`;
+}
+
+function closeChangelog() {
+  // Segnata vista solo alla chiusura: se l'app viene chiusa prima, la
+  // schermata ricompare alla prossima apertura sicura.
+  local.changelogSeen = LATEST_CHANGELOG_ID;
+  saveLocal();
+  S.changelogPending = false;
+  S.changelogEntries = [];
+  S.changelogTruncated = false;
+  S.modal = null;
+  S.form = null;
+  renderModal();
+}
+
 // ---------- modali (form) ----------
 function renderModal() {
   let el = $('#modal');
   if (!S.modal) { if (el) el.remove(); document.body.classList.remove('lock'); return; }
   if (!el) { el = document.createElement('div'); el.id = 'modal'; document.body.appendChild(el); }
   document.body.classList.add('lock');
-  el.innerHTML = { expense: modalExpense, transfer: modalTransfer, stage: modalStage, saved: modalSaved, deltrip: modalDelTrip, conv: modalConv, share: modalShare, gpxmenu: modalGpxMenu, importstages: modalImportStages, importerror: modalImportError, trash: modalTrash }[S.modal]();
+  el.innerHTML = { expense: modalExpense, transfer: modalTransfer, stage: modalStage, saved: modalSaved, deltrip: modalDelTrip, conv: modalConv, share: modalShare, gpxmenu: modalGpxMenu, importstages: modalImportStages, importerror: modalImportError, trash: modalTrash, changelog: modalChangelog }[S.modal]();
   if (S.modal === 'expense') updatePreview();
 }
 
@@ -1422,7 +1507,13 @@ async function onClick(ev) {
       S.joinTrip = null; S.tab = 'spese'; openTrip(S.joinCode); render(); break;
     }
     case 'tab': S.tab = b.dataset.tab; S.hl = {}; S.balFrom = undefined; render(); window.scrollTo(0, 0); break;
-    case 'close': S.modal = null; S.form = null; S.savingAction = ''; renderModal(); break;
+    case 'close': S.modal = null; S.form = null; S.savingAction = ''; renderModal(); maybeShowChangelog(); break;
+    case 'open-changelog':
+      S.changelogEntries = CHANGELOG; S.changelogTruncated = false;
+      S.modal = 'changelog'; renderModal();
+      setTimeout(() => $('#changelog-title')?.focus({ preventScroll: true }), 60);
+      break;
+    case 'close-changelog': closeChangelog(); break;
     case 'exp-filters-reset':
       S.expFilters = { q: '', category: '', payer: '', participant: '', month: '' };
       render(); break;
