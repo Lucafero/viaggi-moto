@@ -10,6 +10,7 @@ import {
 import {
   CHANGELOG, LATEST_CHANGELOG_ID, decideChangelog, isSafeToShowChangelog,
 } from './changelog.js';
+import { extractNoteLinks, noteTextWithoutLinks } from './note-links.js';
 
 // ---------- utilità ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -872,13 +873,16 @@ function tabTappe() {
     const gpx = stageGpx(s.id);
     const dur = duration(s.depTime, s.arrTime);
     const planned = s.status === 'prevista';
+    const noteLinks = extractNoteLinks(s.notes);
+    const noteText = noteTextWithoutLinks(s.notes);
     return `<div class="st${planned ? ' plan' : ''}${hlCls('stages', s.id)}"><div class="st-n">${n}</div>${hlTag('stages', s.id)}
       <button class="plain" data-a="edit-stage" data-id="${s.id}">
         <div class="row"><div class="title">${esc(s.from || '?')} → ${esc(s.to || '?')}</div><div class="amt">${k ? `${k.toLocaleString('it-IT')} km` : ''}</div></div>
         <div class="muted small">${planned ? '📝 prevista' : '✅ fatta'} · ${dayLabel(s.date)}${s.depTime ? ` · ${s.depTime}` : ''}${s.arrTime ? `–${s.arrTime}` : ''}${dur ? ` (${dur})` : ''}${s.sleep ? ` · ${sleepLabel(s.sleep)}` : ''}${s._pending ? ' · ⏳' : ''}</div>
-        ${s.notes ? `<div class="small st-note">${esc(s.notes)}</div>` : ''}
+        ${noteText ? `<div class="small st-note">${esc(noteText)}</div>` : ''}
         ${k ? `<div class="kmbar"><i style="width:${Math.round((k / maxKm) * 100)}%"></i></div>` : ''}
       </button>
+      ${noteLinks.length ? `<div class="chips st-links">${noteLinks.map((l) => `<a class="chip-b st-link" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">🔗 ${esc(l.label)}</a>`).join('')}</div>` : ''}
       <div class="chips st-chips">
         ${gpx.map((g, i) => `<button class="chip-b${hlCls('gpx', g.id)}" data-a="gpx-menu" data-id="${g.id}" data-n="${i + 1}">🗺️ GPX ${i + 1}</button>`).join('')}
         <label class="chip-b">＋ GPX<input type="file" class="gpxIn" data-stage="${s.id}" hidden></label>

@@ -71,12 +71,12 @@ test('rimando: mai con modale aperto, in modifica/import o fuori da home/viaggio
 });
 
 test('voce corrente 29 dicembre 2026 completa e in ordine', () => {
-  assert.equal(LATEST_CHANGELOG_ID, '2026-12-29');
+  assert.equal(LATEST_CHANGELOG_ID, '2026-12-29.2');
   assert.equal(CHANGELOG[0].dateLabel, '29 dicembre 2026');
-  const text = CHANGELOG[0].items.map((i) => `${i.title} ${i.text}`).join(' ');
+  const text = CHANGELOG.flatMap((e) => e.items).map((i) => `${i.title} ${i.text}`).join(' ');
   for (const word of ['Cestino condiviso', 'Annulla', 'rimborsi', 'tappe', 'GPX', 'messaggi',
     'Ricerca e filtri', 'totale delle spese filtrate', 'Duplica spesa', 'Maps più grandi',
-    'Sincronizzazione più chiara']) {
+    'Sincronizzazione più chiara', 'Link cliccabili', 'Park4Night']) {
     assert.ok(text.includes(word), `manca: ${word}`);
   }
   const ids = CHANGELOG.map((e) => e.id);
