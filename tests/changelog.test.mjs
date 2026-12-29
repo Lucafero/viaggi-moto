@@ -13,8 +13,8 @@ test('confronto versioni elenco: date e voci multiple lo stesso giorno', () => {
   assert.equal(compareChangelogIds('2026-12-29', '2026-12-29'), 0);
   assert.equal(compareChangelogIds('2026-12-28', '2026-12-29'), -1);
   assert.equal(compareChangelogIds('2027-01-01', '2026-12-29'), 1);
-  assert.equal(compareChangelogIds('2026-12-29.3', '2026-12-29'), 1);
-  assert.equal(compareChangelogIds('2026-12-29', '2026-12-29.3'), -1);
+  assert.equal(compareChangelogIds('2026-12-29.4', '2026-12-29'), 1);
+  assert.equal(compareChangelogIds('2026-12-29', '2026-12-29.4'), -1);
   assert.equal(compareChangelogIds(undefined, '2026-12-29'), null);
   assert.equal(compareChangelogIds('vecchia', '2026-12-29'), null);
 });
@@ -71,7 +71,7 @@ test('rimando: mai con modale aperto, in modifica/import o fuori da home/viaggio
 });
 
 test('voce corrente 29 dicembre 2026 completa e in ordine', () => {
-  assert.equal(LATEST_CHANGELOG_ID, '2026-12-29.3');
+  assert.equal(LATEST_CHANGELOG_ID, '2026-12-29.4');
   assert.equal(CHANGELOG[0].dateLabel, '29 dicembre 2026');
   const text = CHANGELOG.flatMap((e) => e.items).map((i) => `${i.title} ${i.text}`).join(' ');
   for (const word of ['Cestino condiviso', 'Annulla', 'rimborsi', 'tappe', 'GPX', 'messaggi',
