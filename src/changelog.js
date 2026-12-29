@@ -13,6 +13,17 @@
 // ricompare; senza build, gli aggiornamenti non arrivano sui telefoni.
 export const CHANGELOG = [
   {
+    id: '2026-12-29.2',
+    dateLabel: '29 dicembre 2026',
+    items: [
+      {
+        icon: '🔗',
+        title: 'Link cliccabili nelle note delle tappe',
+        text: 'Gli indirizzi web scritti nelle note delle tappe, come Park4Night, iOverlander, Campercontact e Google Maps, compaiono ora come pulsanti sotto la tappa e si aprono con un tocco.',
+      },
+    ],
+  },
+  {
     id: '2026-12-29',
     dateLabel: '29 dicembre 2026',
     items: [
