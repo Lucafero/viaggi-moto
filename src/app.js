@@ -3,6 +3,10 @@ import { catIcon, CAT_COLORS, avatar, memberColor, navIcon, COVERS, coverSvg, in
 import {
   toCents, parseNum, fmt, fmtSigned, expenseEffect, balances, settle, stageKm, duration, toEur,
 } from './calc.js';
+import {
+  TRASH_COLLECTION, makeTrashRecord, groupTrash, restorePlan,
+  filterExpenses, duplicateExpenseData, syncLabel,
+} from './features.js';
 
 // ---------- utilità ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -94,8 +98,9 @@ const saveLocal = () => localStorage.setItem(LS, JSON.stringify(local));
 
 const S = {
   db: null, view: 'home', tab: 'spese',
-  tripId: null, trip: null, expenses: [], stages: [], posts: [], gpx: [], presence: [], presenceDone: false, unsub: [], postDraft: '', hl: {}, counts: {}, homeData: {}, homeUnsub: [], balFrom: undefined, justUpdated: false,
-  pending: 0, online: navigator.onLine, modal: null, form: null, joinCode: '', joinTrip: null, msg: '',
+  tripId: null, trip: null, expenses: [], stages: [], posts: [], gpx: [], trash: [], presence: [], presenceDone: false, unsub: [], postDraft: '', hl: {}, counts: {}, homeData: {}, homeUnsub: [], balFrom: undefined, justUpdated: false,
+  expFilters: { q: '', category: '', payer: '', participant: '', month: '' }, toast: null, toastTimer: null, savingAction: '',
+  pending: 0, syncError: '', online: navigator.onLine, modal: null, form: null, joinCode: '', joinTrip: null, msg: '',
 };
 
 const me = () => local.trips.find((t) => t.id === S.tripId)?.me;
@@ -110,7 +115,7 @@ const isOwner = () => !!me() && me() === ownerId();
 // ---------- avvio ----------
 export async function start(db) {
   S.db = db;
-  db.onSync((n) => { S.pending = n; renderSync(); });
+  db.onSync((n, error = '') => { S.pending = n; S.syncError = error; renderSync(); });
   window.addEventListener('online', () => { S.online = true; renderSync(); });
   window.addEventListener('offline', () => { S.online = false; renderSync(); });
   document.addEventListener('click', onClick);
@@ -145,7 +150,7 @@ function openTrip(id) {
   S.unsub.forEach((f) => f());
   unwatchHome();
   ratesFrozen = false;
-  S.tripId = id; S.view = 'trip'; S.trip = null; S.expenses = []; S.stages = []; S.posts = []; S.gpx = []; S.presence = []; S.presenceDone = false; S.hl = {}; S.balFrom = undefined;
+  S.tripId = id; S.view = 'trip'; S.trip = null; S.expenses = []; S.stages = []; S.posts = []; S.gpx = []; S.trash = []; S.presence = []; S.expFilters = { q: '', category: '', payer: '', participant: '', month: '' }; S.presenceDone = false; S.hl = {}; S.balFrom = undefined;
   local.current = id; saveLocal();
   S.unsub = [
     S.db.watchTrip(id, (t) => {
@@ -161,6 +166,7 @@ function openTrip(id) {
     S.db.watchColl(id, 'posts', (items, meta) => { initKnown(id, 'posts', items, meta); S.posts = items; render(); }),
     S.db.watchColl(id, 'gpx', (items, meta) => { initKnown(id, 'gpx', items, meta); S.gpx = items; render(); }),
     S.db.watchColl(id, 'presence', (items, meta) => { initKnown(id, 'presence', items, meta); S.presence = items; markPresence(); render(); }),
+    S.db.watchColl(id, TRASH_COLLECTION, (items, meta) => { initKnown(id, TRASH_COLLECTION, items, meta); S.trash = items; render(); }),
   ];
 }
 
@@ -208,11 +214,11 @@ function presenceLine(memberId) {
 // ---------- novità (contatori) ----------
 // Ogni telefono ricorda quali voci ha già visto (id + data dell'ultima modifica).
 // Quello che gli altri aggiungono o modificano dopo è una "novità".
-const TAB_COLLS = { spese: ['expenses'], tappe: ['stages', 'gpx'], bacheca: ['posts'], viaggio: ['presence'] };
-const ALL_COLLS = ['expenses', 'stages', 'gpx', 'posts', 'presence'];
-const stampOf = (c, x) => (c === 'presence' ? x.joinedAt || 0 : x.updatedAt || x.createdAt || 0);
-const whoId = (c, x) => (c === 'presence' ? x.id : x.updatedById || x.createdById || x.authorId || x.uploadedById || null);
-const whoName = (c, x) => (c === 'presence' ? null : x.updatedBy || x.createdBy || x.author || x.uploadedBy || null);
+const TAB_COLLS = { spese: ['expenses'], tappe: ['stages', 'gpx'], bacheca: ['posts'], viaggio: ['presence', TRASH_COLLECTION] };
+const ALL_COLLS = ['expenses', 'stages', 'gpx', 'posts', 'presence', TRASH_COLLECTION];
+const stampOf = (c, x) => (c === 'presence' ? x.joinedAt || 0 : c === TRASH_COLLECTION ? x.deletedAt || 0 : x.updatedAt || x.createdAt || 0);
+const whoId = (c, x) => (c === 'presence' ? x.id : c === TRASH_COLLECTION ? x.deletedById || null : x.updatedById || x.createdById || x.authorId || x.uploadedById || null);
+const whoName = (c, x) => (c === 'presence' ? null : c === TRASH_COLLECTION ? x.deletedBy || null : x.updatedBy || x.createdBy || x.author || x.uploadedBy || null);
 function knownOf(tid) { local.known = local.known || {}; return (local.known[tid] = local.known[tid] || { _init: {} }); }
 
 // Prima volta che una raccolta arriva dal server su questo telefono: tutto quello che c'è è "già visto".
@@ -252,7 +258,7 @@ function markKnown(tid, tab, data) {
   if (changed) saveLocal();
 }
 
-const curData = () => ({ expenses: S.expenses, stages: S.stages, gpx: S.gpx, posts: S.posts, presence: S.presence });
+const curData = () => ({ expenses: S.expenses, stages: S.stages, gpx: S.gpx, posts: S.posts, presence: S.presence, trash: S.trash });
 
 // Calcola le novità del viaggio aperto: la scheda che stai guardando si azzera,
 // ma le voci restano evidenziate finché non cambi scheda.
@@ -320,6 +326,9 @@ const updateMsg = () => `🔄 È disponibile una nuova versione dell'app: aprila
 // ---------- rendering ----------
 function render() {
   const app = $('#app');
+  const activeSearch = document.activeElement?.dataset?.filter === 'q'
+    ? { value: document.activeElement.value, start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd }
+    : null;
   if (S.view === 'home') app.innerHTML = viewHome();
   else if (S.view === 'create') app.innerHTML = viewCreate();
   else if (S.view === 'join') app.innerHTML = viewJoin();
@@ -334,15 +343,146 @@ function render() {
   else if (S.modal === 'conv' && !document.activeElement?.matches?.('input')) renderModal();
   initCoverAnimations(app);
   renderSync();
+  renderToast();
+  if (activeSearch) {
+    const input = $('[data-filter="q"]');
+    if (input) {
+      input.focus({ preventScroll: true });
+      try { input.setSelectionRange(activeSearch.start, activeSearch.end); } catch { /* selezione non disponibile */ }
+    }
+  }
 }
 
 function renderSync() {
   const el = $('#sync');
   if (!el) return;
-  if (!S.online) el.innerHTML = `<span class="dot off"></span>Offline${S.pending ? ` · ${S.pending} da inviare` : ''}`;
-  else if (S.pending) el.innerHTML = `<span class="dot wait"></span>Invio ${S.pending}…`;
-  else el.innerHTML = '<span class="dot ok"></span>Sincronizzato';
+  const state = syncLabel({ online: S.online, pending: S.pending, error: S.syncError });
+  el.innerHTML = `<span class="dot ${state.kind}"></span>${esc(state.text)}`;
+  el.setAttribute('aria-live', 'polite');
 }
+
+// Avviso temporaneo con azione (Annulla dopo un'eliminazione).
+function showToast(text, groupId = '') {
+  clearTimeout(S.toastTimer);
+  S.toast = { text, groupId };
+  renderToast();
+  S.toastTimer = setTimeout(() => { S.toast = null; renderToast(); }, 10000);
+}
+function renderToast() {
+  let el = $('#toast');
+  if (!S.toast) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+  el.innerHTML = `<span>${esc(S.toast.text)}</span>${S.toast.groupId ? `<button data-a="undo-trash" data-id="${esc(S.toast.groupId)}">Annulla</button>` : ''}<button data-a="toast-close" aria-label="Chiudi avviso">✕</button>`;
+}
+
+// ---------- cestino condiviso ----------
+// Gli elementi eliminati vengono spostati nella raccolta "trash" e tolti
+// dalle raccolte attive con un'unica scrittura collegata. Così non contano
+// in saldi/tappe/mappa nemmeno sulle copie vecchie dell'app, e possono essere
+// ripristinati da chiunque abbia la versione nuova. Nessuna scadenza automatica.
+const trashGroups = () => groupTrash(S.trash);
+const trashCount = (collections = null) => S.trash.filter((r) => !collections || collections.includes(r.originalCollection)).length;
+const activeByCollection = () => ({ expenses: S.expenses, stages: S.stages, gpx: S.gpx, posts: S.posts });
+
+function trashLabel(records) {
+  const stage = records.find((r) => r.originalCollection === 'stages');
+  if (stage) {
+    const gpx = records.filter((r) => r.originalCollection === 'gpx').length;
+    return `Tappa ${stage.item.from || '?'} → ${stage.item.to || '?'}${gpx ? ` con ${gpx} GPX` : ''}`;
+  }
+  const exp = records.find((r) => r.originalCollection === 'expenses');
+  if (exp) return exp.item.kind === 'rimborso' ? 'Rimborso' : `Spesa ${exp.item.description || catOf(exp.item.category)[2]}`;
+  const gpx = records.find((r) => r.originalCollection === 'gpx');
+  if (gpx) return records.length > 1 ? `${records.length} file GPX` : `GPX ${gpx.item.name || ''}`;
+  const post = records.find((r) => r.originalCollection === 'posts');
+  if (post) return 'Messaggio in bacheca';
+  return 'Elemento';
+}
+
+function moveToTrash(entries, reason = '', announce = true) {
+  const valid = entries.filter((e) => e?.collection && e?.item?.id);
+  if (!valid.length) return '';
+  const groupId = rid(16);
+  const meta = { groupId, deletedAt: Date.now(), deletedBy: myName(), deletedById: me(), reason };
+  const records = valid.map((e) => makeTrashRecord(e.collection, e.item, meta));
+  S.db.batch(S.tripId, [
+    ...records.map((r) => ({ type: 'set', collection: TRASH_COLLECTION, id: r.id, item: r })),
+    ...valid.map((e) => ({ type: 'delete', collection: e.collection, id: e.item.id })),
+  ]);
+  if (announce) showToast(`${trashLabel(records)} nel cestino condiviso`, groupId);
+  return groupId;
+}
+
+function restoreTrashGroup(groupId) {
+  const group = trashGroups().find((g) => g.groupId === groupId);
+  if (!group) { showToast('Elemento già ripristinato o eliminato'); return false; }
+  const plan = restorePlan(group.records, activeByCollection());
+  if (!plan.ok) {
+    showToast('Non ripristino: una voce con lo stesso codice è già attiva');
+    return false;
+  }
+  S.db.batch(S.tripId, [
+    ...plan.items.map(({ collection, item }) => ({ type: 'set', collection, id: item.id, item })),
+    ...plan.trashIds.map((id) => ({ type: 'delete', collection: TRASH_COLLECTION, id })),
+  ]);
+  showToast(`${trashLabel(group.records)} ripristinato`);
+  if (S.modal === 'trash') setTimeout(renderModal, 0);
+  return true;
+}
+
+function permanentlyDeleteTrashGroup(groupId) {
+  const group = trashGroups().find((g) => g.groupId === groupId);
+  if (!group) return;
+  if (!confirm(`Eliminare definitivamente ${trashLabel(group.records)} dal cestino? Non si potrà più ripristinare.`)) return;
+  S.db.batch(S.tripId, group.records.map((r) => ({ type: 'delete', collection: TRASH_COLLECTION, id: r.id })));
+  showToast('Eliminato definitivamente dal cestino');
+  if (S.modal === 'trash') setTimeout(renderModal, 0);
+}
+
+function trashButton(collections = null) {
+  const n = trashCount(collections);
+  return n ? `<button class="btn ghost trash-open" data-a="open-trash">🗑️ Cestino condiviso (${n})</button>` : '';
+}
+
+function trashRecordHtml(r) {
+  const x = r.item || {};
+  if (r.originalCollection === 'expenses') {
+    return `<div class="small">${x.kind === 'rimborso' ? '↔️ Rimborso' : `${catOf(x.category)[1]} ${esc(x.description || catOf(x.category)[2])}`} · <b>${fmt(x.total, x.currency)}</b> · ${dayLabel(x.date)} · pagato da ${esc(nameOf(x.payer))}</div>`;
+  }
+  if (r.originalCollection === 'stages') {
+    return `<div class="small">🏍️ <b>${esc(x.from || '?')} → ${esc(x.to || '?')}</b> · ${dayLabel(x.date)}${stageKm(x) ? ` · ${stageKm(x).toLocaleString('it-IT')} km` : ''}</div>`;
+  }
+  if (r.originalCollection === 'gpx') {
+    return `<div class="small">🗺️ <b>${esc(x.name || 'GPX')}</b>${x.km ? ` · ${x.km} km` : ''}${x.stageId ? ' · collegato a una tappa' : ''}</div>`;
+  }
+  if (r.originalCollection === 'posts') {
+    return `<div class="small">📌 ${esc(String(x.text || '').slice(0, 140))}</div>`;
+  }
+  return `<div class="small">${esc(r.originalCollection)}</div>`;
+}
+
+function modalTrash() {
+  const groups = trashGroups();
+  return `<div class="sheet">
+    <header class="top"><button class="back" data-a="close" aria-label="Chiudi">✕</button><h1>Cestino condiviso</h1></header>
+    <main class="pad">
+      <p class="muted small">Qui finiscono spese, tappe, GPX e messaggi eliminati. Non contano in saldi, percorso o mappa finché non vengono ripristinati. Non vengono cancellati da soli: l'eliminazione definitiva la decide una persona.</p>
+      ${groups.length ? groups.map((g) => {
+        const plan = restorePlan(g.records, activeByCollection());
+        return `<div class="card trash-item">
+          <div class="row"><b>${esc(trashLabel(g.records))}</b><span class="muted small">${when(g.deletedAt)}</span></div>
+          ${g.records.map(trashRecordHtml).join('')}
+          <div class="muted small">Eliminato da ${esc(g.deletedBy || '?')}${g.reason ? ` · ${esc(g.reason)}` : ''}</div>
+          ${plan.ok ? '' : '<p class="err">Conflitto: una voce con lo stesso codice è già attiva, quindi non la sovrascrivo.</p>'}
+          <div class="row gap">
+            <button class="btn" data-a="restore-trash" data-id="${esc(g.groupId)}" ${plan.ok ? '' : 'disabled'}>↩️ Ripristina</button>
+            <button class="btn danger trash-permanent" data-a="delete-trash" data-id="${esc(g.groupId)}">Elimina definitivamente</button>
+          </div>
+        </div>`;
+      }).join('') : '<p class="muted center">Il cestino è vuoto.</p>'}
+    </main></div>`;
+}
+
 
 function viewHome() {
   const list = local.trips.map((t) => `
@@ -459,12 +599,19 @@ function coverHtml() {
 }
 const expEur = (e) => toEur(e.total, e.currency, e.rate || rate());
 
-function tabSpese() {
+function filteredExpenses() {
   const exps = [...S.expenses].sort(sortExp);
+  return filterExpenses(exps, S.expFilters, {
+    memberName: nameOf,
+    categoryLabel: (k) => catOf(k)[2],
+    rate: rate(),
+  });
+}
+
+function expenseResultsHtml() {
+  const result = filteredExpenses();
+  const exps = result.items;
   const real = exps.filter((e) => e.kind !== 'rimborso');
-  const tot = real.reduce((s, e) => s + expEur(e), 0);
-  const days = new Set(real.map((e) => e.date).filter(Boolean)).size;
-  const net = myNet();
   const dayTot = {};
   real.forEach((e) => { dayTot[e.date] = (dayTot[e.date] || 0) + expEur(e); });
   const ms = members();
@@ -493,6 +640,40 @@ function tabSpese() {
       <div class="exp-amt">${fmt(e.total, e.currency)}${sub2 ? `<small class="${e.currency !== 'MAD' && mine ? (mine > 0 ? 'pos' : 'neg') : ''}">${sub2}</small>` : ''}</div></div>
     </button>`;
   }).join('');
+  const summary = result.active
+    ? `<div class="filter-summary" aria-live="polite"><span><b>${result.count}</b> ${result.count === 1 ? 'voce trovata' : 'voci trovate'} · totale filtrato spese <b>${fmt(result.expenseTotalEur)}</b>${result.transferTotalEur ? ` · rimborsi ${fmt(result.transferTotalEur)}` : ''}</span><button class="pill" data-a="exp-filters-reset">Azzera filtri</button></div>`
+    : '';
+  return `${summary}${list || `<p class="muted center">${result.active ? 'Nessuna spesa corrisponde ai filtri.' : 'Nessuna spesa ancora.'}</p>`}`;
+}
+
+function updateExpenseResults() {
+  const el = $('#exp-results');
+  if (el) el.innerHTML = expenseResultsHtml();
+}
+
+function expenseToolsHtml() {
+  const f = S.expFilters;
+  const months = [...new Set(S.expenses.map((e) => (e.date || '').slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))].sort().reverse();
+  const monthLabel = (m) => new Date(`${m}-15T12:00:00`).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+  const memberOptions = (selected) => `<option value="">Tutti</option>${members().map((m) => `<option value="${esc(m.id)}" ${selected === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}`;
+  return `<div class="card exp-tools">
+    <label>Cerca nelle spese<input data-filter="q" type="search" value="${esc(f.q)}" placeholder="benzina, campeggio, nome…" autocomplete="off"></label>
+    <div class="filter-grid">
+      <label>Categoria<select data-filter="category"><option value="">Tutte</option>${CATEGORIES.map(([k, icon, label]) => `<option value="${k}" ${f.category === k ? 'selected' : ''}>${icon} ${label}</option>`).join('')}<option value="rimborso" ${f.category === 'rimborso' ? 'selected' : ''}>↔️ Rimborsi</option></select></label>
+      <label>Pagato da<select data-filter="payer">${memberOptions(f.payer)}</select></label>
+      <label>Per chi<select data-filter="participant">${memberOptions(f.participant)}</select></label>
+      <label>Mese<select data-filter="month"><option value="">Tutti</option>${months.map((m) => `<option value="${m}" ${f.month === m ? 'selected' : ''}>${esc(monthLabel(m))}</option>`).join('')}</select></label>
+    </div>
+    <p class="muted small">I filtri cambiano solo questa lista e il totale filtrato: saldo del viaggio e statistiche qui sopra restano completi.</p>
+  </div>`;
+}
+
+function tabSpese() {
+  const exps = [...S.expenses].sort(sortExp);
+  const real = exps.filter((e) => e.kind !== 'rimborso');
+  const tot = real.reduce((s, e) => s + expEur(e), 0);
+  const days = new Set(real.map((e) => e.date).filter(Boolean)).size;
+  const net = myNet();
   return `
     ${coverHtml()}
     <div class="stats">
@@ -501,7 +682,9 @@ function tabSpese() {
       <div class="stat"><div class="l">Il tuo saldo</div><div class="v ${net > 0 ? 'pos' : net < 0 ? 'neg' : ''}">${net ? fmtSigned(net).replace(',00', '') : '0 €'}</div></div>
     </div>
     <div class="row gap"><button class="btn green" data-a="new-exp">＋ Spesa</button><button class="btn red" data-a="new-transfer">⇄ Rimborso</button></div>
-    ${list || '<p class="muted center">Nessuna spesa ancora.</p>'}`;
+    ${expenseToolsHtml()}
+    ${trashButton(['expenses'])}
+    <div id="exp-results">${expenseResultsHtml()}</div>`;
 }
 
 // ---------- scheda Saldi ----------
@@ -565,7 +748,7 @@ function gpxRow(g, label) {
   return `<div class="gpx-row${hlCls('gpx', g.id)}">${hlTag('gpx', g.id)}
     <div class="row"><div><b>🗺️ ${esc(label)}</b> <span class="muted small">${esc(g.name)}</span></div><div class="amt small">${g.km ? `${g.km} km` : ''}</div></div>
     <div class="muted small">caricato da ${esc(g.uploadedBy || '?')}${g.simplified ? ' · alleggerito' : ''}${g._pending ? ' · ⏳' : ''}</div>
-    <div class="row gap"><button class="pill" data-a="gpx-dl" data-id="${g.id}">⬇️ Scarica / apri</button><button class="pill" data-a="gpx-del" data-id="${g.id}">Elimina</button></div>
+    <div class="row gap"><button class="pill" data-a="gpx-dl" data-id="${g.id}">⬇️ Scarica / apri</button><button class="pill" data-a="gpx-del" data-id="${g.id}">Sposta nel cestino</button></div>
   </div>`;
 }
 
@@ -685,6 +868,7 @@ function tabTappe() {
     <button class="btn ghost" data-a="export-stages">🧭 Esporta tappe per Muse</button>
     <button class="btn ghost" data-a="import-stages">📥 Importa modifiche tappe e GPX</button>
     <p class="muted small center">L’esportazione contiene solo percorso e tappe, senza spese e senza il codice segreto. Modifiche e GPX importati vengono mostrati prima di applicarli.</p>
+    ${trashButton(['stages', 'gpx'])}
     ${list ? `<div class="tl">${list}</div>` : '<p class="muted center">Nessuna tappa ancora.</p>'}
     ${gpxSection()}`;
 }
@@ -700,7 +884,7 @@ function modalGpxMenu() {
       <div class="muted small">Caricato da ${esc(g.uploadedBy || '?')}${g.createdAt ? `, ${when(g.createdAt)}` : ''}</div></div>
     <button class="btn" data-a="gpx-dl" data-id="${g.id}">⬇️ Scarica / apri</button>
     <p class="muted small">Ti fa scegliere l'app: OsmAnd, un navigatore da moto o "Salva sul telefono".</p>
-    <button class="btn ghost" data-a="gpx-del" data-id="${g.id}">🗑️ Elimina questo GPX</button>
+    <button class="btn ghost" data-a="gpx-del" data-id="${g.id}">🗑️ Sposta questo GPX nel cestino</button>
     <button class="btn ghost" data-a="close">Chiudi</button>
   </main></div>`;
 }
@@ -808,10 +992,11 @@ function tabBacheca() {
       <textarea data-p="1" rows="3" placeholder="Scrivi un aggiornamento: traghetto prenotato, campeggio confermato, link utili…">${esc(S.postDraft)}</textarea>
       <button class="btn" data-a="post-send">Pubblica</button>
     </div>
+    ${trashButton(['posts'])}
     ${posts.map((p) => `<div class="card${hlCls('posts', p.id)}">${hlTag('posts', p.id)}
       <div class="row"><b>${esc(p.author)}</b><span class="muted small">${when(p.createdAt)}${p._pending ? ' · ⏳' : ''}</span></div>
       <div class="post">${linkify(p.text)}</div>
-      ${p.author === myName() ? `<button class="link small" data-a="post-del" data-id="${p.id}">Elimina</button>` : ''}
+      ${p.author === myName() ? `<button class="link small" data-a="post-del" data-id="${p.id}">Sposta nel cestino</button>` : ''}
     </div>`).join('') || '<p class="muted center">Ancora nessun aggiornamento.</p>'}`;
 }
 
@@ -847,6 +1032,8 @@ function tabViaggio() {
     </div>
     <h2>Dati</h2>
     <div class="card stack">
+      <button class="btn ghost" data-a="open-trash">🗑️ Cestino condiviso (${trashCount()})</button>
+      <p class="small muted">Spese, tappe, GPX e messaggi eliminati restano qui finché qualcuno non li ripristina o li elimina definitivamente. Nessuna cancellazione automatica.</p>
       <button class="btn ghost" data-a="export-json">💾 Esporta backup completo</button>
       <button class="btn ghost" data-a="export-csv">📊 Esporta spese (per Excel)</button>
     </div>
@@ -866,7 +1053,7 @@ function renderModal() {
   if (!S.modal) { if (el) el.remove(); document.body.classList.remove('lock'); return; }
   if (!el) { el = document.createElement('div'); el.id = 'modal'; document.body.appendChild(el); }
   document.body.classList.add('lock');
-  el.innerHTML = { expense: modalExpense, transfer: modalTransfer, stage: modalStage, saved: modalSaved, deltrip: modalDelTrip, conv: modalConv, share: modalShare, gpxmenu: modalGpxMenu, importstages: modalImportStages, importerror: modalImportError }[S.modal]();
+  el.innerHTML = { expense: modalExpense, transfer: modalTransfer, stage: modalStage, saved: modalSaved, deltrip: modalDelTrip, conv: modalConv, share: modalShare, gpxmenu: modalGpxMenu, importstages: modalImportStages, importerror: modalImportError, trash: modalTrash }[S.modal]();
   if (S.modal === 'expense') updatePreview();
 }
 
@@ -885,7 +1072,7 @@ function modalExpense() {
   const f = S.form;
   const extra = f.lines.slice(1);
   return `<div class="sheet">
-    <header class="top"><button class="back" data-a="close">✕</button><h1>${f.id ? 'Modifica spesa' : 'Nuova spesa'}</h1>
+    <header class="top"><button class="back" data-a="close">✕</button><h1>${f.id ? 'Modifica spesa' : f.duplicated ? 'Nuova spesa (copia)' : 'Nuova spesa'}</h1>
       <button class="save" data-a="save-exp">Salva</button></header>
     <main class="pad">
       <div class="row gap">
@@ -916,7 +1103,8 @@ function modalExpense() {
       <button class="link" data-a="line-add">＋ Aggiungi una parte della spesa da dividere diversamente</button>
       <div id="preview" class="card preview"></div>
       <p id="experr" class="err"></p>
-      ${f.id ? '<button class="btn danger" data-a="del-exp">Elimina spesa</button>' : ''}
+      ${f.duplicated ? '<p class="small muted center">Copia non ancora salvata: controlla importo e data, poi tocca Salva. Chiudendo senza salvare non resta niente.</p>' : ''}
+      ${f.id ? '<button class="btn ghost" data-a="dup-exp">⧉ Duplica spesa</button><button class="btn danger" data-a="del-exp">🗑️ Sposta nel cestino</button>' : ''}
       ${f.createdBy ? `<p class="muted small center">Inserita da ${esc(f.createdBy)}${f.createdAt ? `, ${when(f.createdAt)}` : ''}</p>` : ''}
       ${historyHtml(f)}
     </main></div>`;
@@ -1011,7 +1199,7 @@ function historyHtml(x) {
 function modalTransfer() {
   const f = S.form;
   return `<div class="sheet">
-    <header class="top"><button class="back" data-a="close">✕</button><h1>Rimborso</h1><button class="save" data-a="save-transfer">Salva</button></header>
+    <header class="top"><button class="back" data-a="close">✕</button><h1>${f.duplicated ? 'Nuovo rimborso (copia)' : 'Rimborso'}</h1><button class="save" data-a="save-transfer">Salva</button></header>
     <main class="pad">
       <p class="muted small">Quando qualcuno restituisce soldi a un altro.</p>
       <div class="lbl">Chi dà i soldi</div>${memberPicker([f.payer], 'payer')}
@@ -1022,7 +1210,8 @@ function modalTransfer() {
       </div>
       <label>Data<input type="date" data-e="date" value="${esc(f.date)}"></label>
       <p id="experr" class="err"></p>
-      ${f.id ? '<button class="btn danger" data-a="del-exp">Elimina rimborso</button>' : ''}
+      ${f.duplicated ? '<p class="small muted center">Copia non ancora salvata: controlla importo e data, poi tocca Salva.</p>' : ''}
+      ${f.id ? '<button class="btn ghost" data-a="dup-exp">⧉ Duplica rimborso</button><button class="btn danger" data-a="del-exp">🗑️ Sposta nel cestino</button>' : ''}
       ${historyHtml(f)}
     </main></div>`;
 }
@@ -1042,7 +1231,7 @@ function modalStage() {
       ${inp('km', 'Oppure km fatti', 'inputmode="numeric"')}
       <label>Dove si dorme<select data-s="sleep">${SLEEP.map(([k, l]) => `<option value="${k}" ${f.sleep === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Note<textarea data-s="notes" rows="3">${esc(f.notes || '')}</textarea></label>
-      ${f.id ? '<button class="btn danger" data-a="del-stage">Elimina tappa</button>' : ''}
+      ${f.id ? '<button class="btn danger" data-a="del-stage">🗑️ Sposta tappa e GPX nel cestino</button>' : ''}
       ${f.createdBy ? `<p class="muted small center">Inserita da ${esc(f.createdBy)}${f.createdAt ? `, ${when(f.createdAt)}` : ''}</p>` : ''}
       ${historyHtml(f)}
     </main></div>`;
@@ -1233,7 +1422,31 @@ async function onClick(ev) {
       S.joinTrip = null; S.tab = 'spese'; openTrip(S.joinCode); render(); break;
     }
     case 'tab': S.tab = b.dataset.tab; S.hl = {}; S.balFrom = undefined; render(); window.scrollTo(0, 0); break;
-    case 'close': S.modal = null; S.form = null; renderModal(); break;
+    case 'close': S.modal = null; S.form = null; S.savingAction = ''; renderModal(); break;
+    case 'exp-filters-reset':
+      S.expFilters = { q: '', category: '', payer: '', participant: '', month: '' };
+      render(); break;
+    case 'open-trash': S.form = {}; S.modal = 'trash'; renderModal(); break;
+    case 'undo-trash':
+      if (restoreTrashGroup(id)) { clearTimeout(S.toastTimer); }
+      break;
+    case 'restore-trash': restoreTrashGroup(id); break;
+    case 'delete-trash': permanentlyDeleteTrashGroup(id); break;
+    case 'toast-close': clearTimeout(S.toastTimer); S.toast = null; renderToast(); break;
+    case 'dup-exp': {
+      if (!f?.id || S.savingAction) break;
+      S.savingAction = 'duplicate';
+      const stored = S.expenses.find((x) => x.id === f.id) || f;
+      const current = stored.kind === 'rimborso'
+        ? { ...stored, total: toCents(f.total), date: f.date, currency: f.currency, payer: f.payer, lines: [{ amount: toCents(f.total), users: [f.to] }] }
+        : { ...stored, ...f, total: toCents(f.total), lines: resolveLines(f).lines.filter((l) => l.amount > 0) };
+      const copy = duplicateExpenseData(current, today());
+      S.form = copy.kind === 'rimborso'
+        ? { ...copy, id: null, duplicated: true, to: copy.lines?.[0]?.users?.[0], total: centsToInput(copy.total) }
+        : { ...copy, id: null, duplicated: true, total: centsToInput(copy.total), lines: copy.lines.map((l) => ({ ...l, users: [...l.users] })) };
+      S.savingAction = '';
+      renderModal(); break;
+    }
 
     // spese
     case 'new-exp': S.form = newExpenseForm(); S.modal = 'expense'; renderModal(); if (S.form.currency === 'MAD') fetchRate(60); break;
@@ -1262,6 +1475,7 @@ async function onClick(ev) {
     case 'line-add': f.lines.push({ amount: 0, amountStr: '', users: [] }); renderModal(); break;
     case 'line-del': f.lines.splice(+b.dataset.l, 1); renderModal(); break;
     case 'save-exp': {
+      if (S.savingAction) break;
       const err = validateExpense(f);
       if (err) { $('#experr').textContent = err; return; }
       const { total, lines } = resolveLines(f);
@@ -1275,11 +1489,14 @@ async function onClick(ev) {
       const oldE = f.id ? S.expenses.find((x) => x.id === f.id) : null;
       const toSave = withHistory(oldE, exp, expFields);
       if (!toSave) { S.modal = null; S.form = null; renderModal(); break; } // nessuna modifica: non salvo
+      S.savingAction = 'save-exp';
       S.db.saveItem(S.tripId, 'expenses', toSave);
+      S.savingAction = '';
       if (S.trip.lastCurrency !== f.currency) S.db.updateTrip(S.tripId, { lastCurrency: f.currency });
       S.form = { exp: toSave, msg: expenseMsg(toSave, !!f.id) }; S.modal = 'saved'; renderModal(); break;
     }
     case 'save-transfer': {
+      if (S.savingAction) break;
       const total = toCents(f.total);
       const err = !f.payer || !f.to ? 'Scegli chi dà e chi riceve.' : f.payer === f.to ? 'Devono essere due persone diverse.' : !total ? 'Scrivi l\'importo.' : '';
       if (err) { $('#experr').textContent = err; return; }
@@ -1292,12 +1509,19 @@ async function onClick(ev) {
       const oldT = f.id ? S.expenses.find((x) => x.id === f.id) : null;
       const toSaveT = withHistory(oldT, exp, expFields);
       if (!toSaveT) { S.modal = null; S.form = null; renderModal(); break; }
+      S.savingAction = 'save-transfer';
       S.db.saveItem(S.tripId, 'expenses', toSaveT);
+      S.savingAction = '';
       S.form = { exp: toSaveT, msg: expenseMsg(toSaveT, !!f.id) }; S.modal = 'saved'; renderModal(); break;
     }
-    case 'del-exp':
-      if (confirm('Eliminare definitivamente?')) { S.db.deleteItem(S.tripId, 'expenses', f.id); S.modal = null; S.form = null; renderModal(); }
+    case 'del-exp': {
+      const item = S.expenses.find((x) => x.id === f.id);
+      if (item && confirm('Spostare nel cestino condiviso? Non conterà più nei saldi, ma si potrà ripristinare.')) {
+        moveToTrash([{ collection: 'expenses', item }]);
+        S.modal = null; S.form = null; renderModal();
+      }
       break;
+    }
     case 'settle': {
       const mv = settle(balances(S.expenses, members(), rate()))[+b.dataset.i];
       S.form = { kind: 'rimborso', date: today(), currency: 'EUR', payer: mv.from, to: mv.to, total: centsToInput(mv.amount) };
@@ -1309,20 +1533,29 @@ async function onClick(ev) {
     case 'edit-stage': S.form = { ...S.stages.find((x) => x.id === id) }; S.modal = 'stage'; renderModal(); break;
     case 'stage-status': f.status = b.dataset.v; renderModal(); break;
     case 'save-stage': {
+      if (S.savingAction) break;
       const s = { ...f, id: f.id || rid(16), updatedBy: myName(), updatedAt: Date.now(), createdBy: f.createdBy || myName(), createdAt: f.createdAt || Date.now(), createdById: f.createdById || me(), updatedById: me() };
       ['km', 'odoStart', 'odoEnd'].forEach((k) => { s[k] = s[k] ? Number(String(s[k]).replace(/\D/g, '')) || '' : ''; });
       const oldS = f.id ? S.stages.find((x) => x.id === f.id) : null;
       const toSaveS = withHistory(oldS, s, stageFields);
       if (!toSaveS) { S.modal = null; S.form = null; renderModal(); break; } // nessuna modifica: non salvo
+      S.savingAction = 'save-stage';
       S.db.saveItem(S.tripId, 'stages', toSaveS);
+      S.savingAction = '';
       S.form = { title: '✅ Tappa salvata', msg: stageMsg(toSaveS, !!f.id) }; S.modal = 'share'; renderModal(); break;
     }
-    case 'del-stage':
-      if (confirm(stageGpx(f.id).length ? 'Eliminare la tappa e i suoi file GPX?' : 'Eliminare la tappa?')) {
-        stageGpx(f.id).forEach((g) => S.db.deleteItem(S.tripId, 'gpx', g.id));
-        S.db.deleteItem(S.tripId, 'stages', f.id); S.modal = null; S.form = null; renderModal();
+    case 'del-stage': {
+      const stage = S.stages.find((x) => x.id === f.id);
+      const linked = stageGpx(f.id);
+      if (stage && confirm(linked.length ? `Spostare nel cestino condiviso la tappa e i suoi ${linked.length} GPX? Si potranno ripristinare insieme.` : 'Spostare la tappa nel cestino condiviso? Si potrà ripristinare.')) {
+        moveToTrash([
+          { collection: 'stages', item: stage },
+          ...linked.map((g) => ({ collection: 'gpx', item: g })),
+        ]);
+        S.modal = null; S.form = null; renderModal();
       }
       break;
+    }
     case 'maps': {
       const s = S.stages.find((x) => x.id === id);
       const u = new URL('https://www.google.com/maps/dir/');
@@ -1362,7 +1595,7 @@ async function onClick(ev) {
     case 'del-trip': {
       if ((f.confirm || '').trim().toLowerCase() !== S.trip.name.trim().toLowerCase()) { $('#experr').textContent = 'Il nome non corrisponde.'; return; }
       const id = S.tripId;
-      [['expenses', S.expenses], ['stages', S.stages], ['posts', S.posts], ['gpx', S.gpx], ['presence', S.presence]].forEach(([c, items]) => items.forEach((x) => S.db.deleteItem(id, c, x.id)));
+      [['expenses', S.expenses], ['stages', S.stages], ['posts', S.posts], ['gpx', S.gpx], ['presence', S.presence], [TRASH_COLLECTION, S.trash]].forEach(([c, items]) => items.forEach((x) => S.db.deleteItem(id, c, x.id)));
       S.db.updateTrip(id, { deleted: true, deletedAt: Date.now() });
       local.trips = local.trips.filter((x) => x.id !== id);
       S.unsub.forEach((x) => x()); S.unsub = []; local.current = null; saveLocal();
@@ -1375,10 +1608,21 @@ async function onClick(ev) {
       S.postDraft = ''; render();
       S.form = { title: '✅ Messaggio pubblicato', msg: `📌 ${myName()} ha scritto in bacheca\n👉 ${tripLink()}` }; S.modal = 'share'; renderModal(); break;
     }
-    case 'post-del': if (confirm('Eliminare il messaggio?')) S.db.deleteItem(S.tripId, 'posts', id); break;
+    case 'post-del': {
+      const post = S.posts.find((x) => x.id === id);
+      if (post && confirm('Spostare il messaggio nel cestino condiviso? Si potrà ripristinare.')) moveToTrash([{ collection: 'posts', item: post }]);
+      break;
+    }
     case 'gpx-menu': S.form = { id, n: b.dataset.n }; S.modal = 'gpxmenu'; renderModal(); break;
     case 'gpx-dl': { const g = S.gpx.find((x) => x.id === id); download(`${g.name}.gpx`, g.text, 'application/gpx+xml'); break; }
-    case 'gpx-del': if (confirm('Eliminare il file GPX per tutti?')) { S.db.deleteItem(S.tripId, 'gpx', id); if (S.modal === 'gpxmenu') { S.modal = null; S.form = null; renderModal(); } } break;
+    case 'gpx-del': {
+      const gpx = S.gpx.find((x) => x.id === id);
+      if (gpx && confirm('Spostare il file GPX nel cestino condiviso per tutti? Si potrà ripristinare.')) {
+        moveToTrash([{ collection: 'gpx', item: gpx }]);
+        if (S.modal === 'gpxmenu') { S.modal = null; S.form = null; renderModal(); }
+      }
+      break;
+    }
     case 'wa-send': waOpen(f.msg); break;
     case 'wa-update': waOpen(updateMsg()); S.justUpdated = false; render(); break;
     case 'hide-updated': S.justUpdated = false; render(); break;
@@ -1633,14 +1877,14 @@ function modalImportStages() {
   const title = (op) => op.type === 'aggiungi'
     ? `➕ Aggiungi: ${esc(op.item.from)} → ${esc(op.item.to)}`
     : op.type === 'elimina'
-      ? `🗑️ Elimina tappa ${op.numero}: ${esc(op.old.from || '?')} → ${esc(op.old.to || '?')}`
+      ? `🗑️ Sposta nel cestino tappa ${op.numero}: ${esc(op.old.from || '?')} → ${esc(op.old.to || '?')}`
       : `✏️ Modifica tappa ${op.numero}: ${esc(op.old.from || '?')} → ${esc(op.old.to || '?')}`;
   const rows = ops.map((op) => `<div class="card hist"><b>${title(op)}</b>
     ${op.type === 'modifica'
       ? op.changes.map((c) => `<div class="small">${esc(c.f)}: <span class="muted"><s>${esc(c.from || '—')}</s></span> → <b>${esc(c.to || '—')}</b></div>`).join('')
       : op.changes.map(([f, v]) => `<div class="small">${esc(f)}: <b>${esc(v)}</b></div>`).join('')}
-    ${op.gpx ? `<div class="small">🗺️ GPX: sostituisci ${op.oldGpxCount || 0} file esistenti con ${op.gpx.files.map((g) => `<b>${esc(g.name)}</b> (${g.km} km)`).join(', ')}</div>` : ''}
-    ${op.type === 'elimina' && op.gpxCount ? `<p class="small muted">I ${op.gpxCount} file GPX collegati non verranno eliminati: resteranno tra gli altri file GPX.</p>` : ''}
+    ${op.gpx ? `<div class="small">🗺️ GPX: sostituisci ${op.oldGpxCount || 0} file esistenti con ${op.gpx.files.map((g) => `<b>${esc(g.name)}</b> (${g.km} km)`).join(', ')}. I vecchi andranno nel cestino condiviso.</div>` : ''}
+    ${op.type === 'elimina' ? `<p class="small muted">La tappa andrà nel cestino condiviso e si potrà ripristinare.${op.gpxCount ? ` I ${op.gpxCount} file GPX collegati resteranno tra gli altri file GPX e si ricollegheranno se la tappa viene ripristinata.` : ''}</p>` : ''}
   </div>`).join('');
   return `<div class="sheet">
     <header class="top"><button class="back" data-a="close">✕</button><h1>Modifiche tappe</h1></header>
@@ -1657,12 +1901,13 @@ function modalImportStages() {
 function applyImportStages() {
   const ops = S.form?.ops || [];
   const gpxTotal = S.form?.gpxTotal || 0;
-  if (!ops.length) return;
+  if (!ops.length || S.savingAction) return;
+  S.savingAction = 'apply-import-stages';
   S.modal = null;
   S.form = null;
   ops.forEach((op) => {
     if (op.type === 'elimina') {
-      S.db.deleteItem(S.tripId, 'stages', op.old.id);
+      moveToTrash([{ collection: 'stages', item: op.old }], 'Importazione modifiche tappe', false);
       return;
     }
     const now = Date.now();
@@ -1672,7 +1917,8 @@ function applyImportStages() {
     const toSave = op.type === 'modifica' ? withHistory(op.old, item, stageFields) : item;
     if (toSave) S.db.saveItem(S.tripId, 'stages', toSave);
     if (op.gpx) {
-      stageGpx(item.id).forEach((g) => S.db.deleteItem(S.tripId, 'gpx', g.id));
+      const replaced = stageGpx(item.id);
+      if (replaced.length) moveToTrash(replaced.map((g) => ({ collection: 'gpx', item: g })), 'GPX sostituiti da importazione', false);
       op.gpx.files.forEach((g, index) => S.db.saveItem(S.tripId, 'gpx', {
         id: rid(16), name: g.name, text: g.text, km: g.km, points: g.points, wpts: g.wpts, simplified: g.simplified,
         uploadedBy: myName(), uploadedById: me(), createdAt: now + index, stageId: item.id,
@@ -1683,6 +1929,7 @@ function applyImportStages() {
     title: '✅ Modifiche tappe applicate',
     msg: `🧭 ${myName()} ha aggiornato il percorso (${ops.length === 1 ? '1 modifica' : `${ops.length} modifiche`}${gpxTotal ? `, ${gpxTotal} GPX` : ''})\n👉 ${tripLink()}`,
   };
+  S.savingAction = '';
   S.modal = 'share';
   renderModal();
 }
@@ -1753,7 +2000,7 @@ function exportStages() {
 function exportBackup() {
   const data = {
     app: 'viaggi-moto', version: 1, savedAt: new Date().toISOString(), tripId: S.tripId,
-    trip: S.trip, expenses: S.expenses, stages: S.stages, posts: S.posts, gpx: S.gpx,
+    trip: S.trip, expenses: S.expenses, stages: S.stages, posts: S.posts, gpx: S.gpx, trash: S.trash,
   };
   const clean = (o) => JSON.parse(JSON.stringify(o, (k, v) => (k === '_pending' ? undefined : v)));
   download(`${S.trip.name}-backup.json`, JSON.stringify(clean(data), null, 1), 'application/json');
@@ -1771,7 +2018,7 @@ async function restoreBackup(file) {
   if (!id || (existing && !existing.deleted)) { id = rid(20); if (existing) name = `${name} (copia)`; }
   const { deleted, deletedAt, ...trip } = data.trip;
   await S.db.createTrip(id, { ...trip, name, deleted: false, restoredAt: Date.now() });
-  ['expenses', 'stages', 'posts', 'gpx'].forEach((c) => (data[c] || []).forEach((x) => S.db.saveItem(id, c, x)));
+  ['expenses', 'stages', 'posts', 'gpx', TRASH_COLLECTION].forEach((c) => (Array.isArray(data[c]) ? data[c] : []).forEach((x) => { if (x?.id) S.db.saveItem(id, c, x); }));
   S.joinCode = id; S.joinTrip = { ...trip, name }; S.view = 'join'; render();
 }
 

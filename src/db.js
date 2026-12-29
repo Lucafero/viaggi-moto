@@ -2,7 +2,7 @@
 import { initializeApp } from 'firebase/app';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, collection, setDoc, getDoc, getDocFromCache, deleteDoc, onSnapshot,
+  doc, collection, setDoc, getDoc, getDocFromCache, deleteDoc, onSnapshot, writeBatch,
 } from 'firebase/firestore';
 
 const firebaseConfig = {
@@ -23,11 +23,14 @@ const fs = initializeFirestore(app, {
 // Contatore delle scritture non ancora arrivate al server.
 const pending = new Map();
 let syncCb = () => {};
+let syncError = '';
 const reportSync = () => {
   let n = 0;
   pending.forEach((v) => { n += v; });
-  syncCb(n);
+  syncCb(n, syncError);
 };
+const writeFailed = (e) => { console.error(e); syncError = 'errore'; reportSync(); };
+const writeOk = () => { if (syncError) { syncError = ''; reportSync(); } };
 
 export const db = {
   // Nessun login: l'accesso è protetto dal codice lungo e casuale del viaggio.
@@ -38,7 +41,7 @@ export const db = {
 
   async createTrip(id, data) {
     // Non aspettiamo il server: con rete scarsa la promessa arriva solo a sync avvenuta.
-    setDoc(doc(fs, 'trips', id), data).catch((e) => console.error(e));
+    setDoc(doc(fs, 'trips', id), data).then(writeOk).catch(writeFailed);
   },
 
   async getTrip(id) {
@@ -58,11 +61,11 @@ export const db = {
       pending.set(`trip:${id}`, s.metadata.hasPendingWrites ? 1 : 0);
       reportSync();
       if (s.exists()) cb(s.data());
-    }, (e) => console.error(e));
+    }, writeFailed);
   },
 
   updateTrip(id, data) {
-    setDoc(doc(fs, 'trips', id), data, { merge: true }).catch((e) => console.error(e));
+    setDoc(doc(fs, 'trips', id), data, { merge: true }).then(writeOk).catch(writeFailed);
   },
 
   watchColl(tripId, name, cb) {
@@ -75,19 +78,34 @@ export const db = {
       pending.set(`${tripId}:${name}`, n);
       reportSync();
       cb(items, { fromCache: s.metadata.fromCache });
-    }, (e) => console.error(e));
+    }, writeFailed);
   },
 
   saveItem(tripId, name, item) {
     const { id, _pending, ...data } = item;
-    setDoc(doc(fs, 'trips', tripId, name, id), data).catch((e) => console.error(e));
+    setDoc(doc(fs, 'trips', tripId, name, id), data).then(writeOk).catch(writeFailed);
   },
 
   mergeItem(tripId, name, id, data) {
-    setDoc(doc(fs, 'trips', tripId, name, id), data, { merge: true }).catch((e) => console.error(e));
+    setDoc(doc(fs, 'trips', tripId, name, id), data, { merge: true }).then(writeOk).catch(writeFailed);
   },
 
   deleteItem(tripId, name, id) {
-    deleteDoc(doc(fs, 'trips', tripId, name, id)).catch((e) => console.error(e));
+    deleteDoc(doc(fs, 'trips', tripId, name, id)).then(writeOk).catch(writeFailed);
+  },
+
+  // Scritture collegate (cestino/ripristino): Firestore le applica insieme,
+  // anche se sono state preparate senza rete e partono alla riconnessione.
+  batch(tripId, ops) {
+    const b = writeBatch(fs);
+    ops.forEach((op) => {
+      const ref = doc(fs, 'trips', tripId, op.collection, op.id);
+      if (op.type === 'delete') b.delete(ref);
+      else {
+        const { id, _pending, ...data } = op.item || {};
+        b.set(ref, data, op.merge ? { merge: true } : undefined);
+      }
+    });
+    b.commit().then(writeOk).catch(writeFailed);
   },
 };
